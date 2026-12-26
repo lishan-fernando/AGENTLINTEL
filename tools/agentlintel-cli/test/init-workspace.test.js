@@ -165,21 +165,78 @@ test('init --from-v1 migrates a v1 layout into pending-honest v2 drafts', () => 
   assert.match(m.files['.agentlintel/MIGRATION.md'], /Delete the entire `.ai-governance\/` source tree/);
 });
 
-test('init && verify passes out of the box (the 30-minute promise)', () => {
+test('default init is neutral and small, with explicit warnings until configured', () => {
   const root = tmpDir();
+  execFileSync('git', ['init', '-q'], { cwd: root });
   const r = init(root, {});
   assert.strictEqual(r.ok, true, r.log.join('\n'));
   const result = verify(root, {});
   assert.deepStrictEqual(result.errors, []);
   assert.strictEqual(result.ok, true);
-  assert.ok(result.warnings.some((warning) => warning.includes('FACTS-EMPTY')));
+  assert.ok(result.facts.some((fact) => fact.id === 'project-instructions' && fact.ok));
+  assert.ok(result.warnings.some((warning) => warning.includes('GUARD-PERMISSIVE')));
   assert.ok(result.warnings.some((warning) => warning.includes('EXEMPLARS-EMPTY')));
   const fixtureFails = result.fixtures.filter((f) => !f.ok);
   assert.deepStrictEqual(fixtureFails, [], 'scaffolded fixtures are green');
-  assert.ok(result.fixtures.length >= 20, 'fixtures actually scaffolded');
+  assert.deepStrictEqual([...new Set(result.fixtures.map((f) => f.rule))].sort(),
+    ['exemption.audited', 'secrets.no-logging']);
+  const prompt = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(Buffer.byteLength(prompt) <= 320);
+  assert.match(prompt, /agentlintel explain --path <file> --compact/);
+  assert.match(prompt, /affected tests/);
+  assert.ok(!fs.existsSync(path.join(root, '.agents')));
+  assert.ok(!fs.existsSync(path.join(root, 'CLAUDE.md')));
+  assert.ok(walk(root).length <= 24, 'a bare starter must stay small');
+  assert.strictEqual(verify(root, { strict: true }).ok, false);
+});
+
+test('a vertical slice project can opt in to all previous starter files', () => {
+  const root = tmpDir();
+  const r = init(root, { pattern: 'vertical-slice', skills: true, adapters: true });
+  assert.ok(r.ok, r.log.join('\n'));
+  const result = verify(root, {});
+  assert.ok(result.ok, result.errors.join('\n'));
+  assert.ok(result.fixtures.length >= 20 && result.fixtures.every((f) => f.ok));
   assert.strictEqual(fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8').trim(), '@AGENTS.md');
   assert.ok(fs.existsSync(path.join(root, '.agents', 'skills', 'mirror-exemplar', 'SKILL.md')));
   assert.ok(!fs.existsSync(path.join(root, '.agentlintel', 'skills')), 'init must not write the legacy skills path');
+});
+
+test('init rejects invalid examples before writing files and preserves custom policy', () => {
+  const root = tmpDir();
+  const git = (...args) => execFileSync('git', args, { cwd: root });
+  git('init', '-q');
+  write(root, 'src/a.ts', 'export const a = 1;\n');
+  write(root, 'src/ignored.ts', 'temporary\n');
+  write(root, 'AGENTS.md', 'Project guidance\n');
+  write(root, 'CLAUDE.md', 'Project guidance\n');
+  write(root, 'src/[id]/page.ts', 'export {};\n');
+  write(root, 'src/view.generated.ts', 'export {};\n');
+  write(root, 'src/link.ts', 'a.ts');
+  git('add', 'src/a.ts', 'src/[id]/page.ts', 'src/view.generated.ts');
+  const blob = git('hash-object', '-w', 'src/link.ts').toString().trim();
+  git('update-index', '--add', '--cacheinfo', `120000,${blob},src/link.ts`);
+  for (const example of ['../foo', 'src/', 'src/a.ts/..', 'src/*', 'src/ignored.ts',
+    'src/[id]/page.ts', 'src/view.generated.ts', 'src/link.ts', path.join(root, 'src/a.ts')]) {
+    assert.strictEqual(init(root, { example }).ok, false, example);
+    assert.ok(!fs.existsSync(path.join(root, '.agentlintel')));
+  }
+  assert.ok(init(root, { adapters: true }).ok);
+  const example = 'src/a.ts';
+  const guard = path.join(root, '.agentlintel/guard.json');
+  const custom = '{"version":2,"zones":[{"id":"mine","allow":["src/**"]}]}\n';
+  fs.writeFileSync(guard, custom);
+  assert.ok(init(root, { example }).ok);
+  assert.ok(init(root, { example }).ok);
+  const registry = path.join(root, '.agentlintel/exemplars.yaml');
+  assert.strictEqual(YAML.parse(fs.readFileSync(registry, 'utf8')).exemplars[0].path, example);
+  fs.appendFileSync(registry, '# user edit\n');
+  assert.strictEqual(init(root, { example }).ok, false);
+  assert.match(fs.readFileSync(registry, 'utf8'), /# user edit/);
+  assert.strictEqual(init(root, { force: true }).ok, false);
+  assert.strictEqual(fs.readFileSync(guard, 'utf8'), custom);
+  for (const file of ['AGENTS.md', 'CLAUDE.md'])
+    assert.strictEqual(fs.readFileSync(path.join(root, file), 'utf8'), 'Project guidance\n');
 });
 
 test('init refuses to write through an indexed gitlink boundary', () => {

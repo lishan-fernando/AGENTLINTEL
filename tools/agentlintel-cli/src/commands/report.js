@@ -148,7 +148,7 @@ function nextSteps(result) {
 
   if (violations.some((violation) => !violation.exempted && !violation.legacy)) {
     addStep(
-      "Fix rule violations in code, or add a bounded `AGENTLINTEL-EXEMPT` block with Reason, Approver, Expires, and Owner.",
+      "Fix rule violations in code. An `AGENTLINTEL-EXEMPT` block needs Reason, Approver, Expires, Owner and Decision. The ADR must authorize the exact rule, file and expiry.",
     );
   }
 
@@ -196,7 +196,7 @@ function nextSteps(result) {
 
   if (warnings.some((warning) => warning.includes("EXEMPLARS-EMPTY"))) {
     addStep(
-      "Register one real canonical implementation in `exemplars.yaml` before asking agents to generate that shape.",
+      "Register a canonical implementation in `exemplars.yaml`. For an unchanged starter use `npx agentlintel init --example <tracked-file>`.",
     );
   }
 

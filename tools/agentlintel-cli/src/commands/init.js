@@ -5,17 +5,18 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { migrate } = require("./migrate");
-const { sameDirectory } = require("../lib/io");
+const { sameDirectory, matchAny } = require("../lib/io");
+const { safeRegularRepoFile } = require("../lib/safe-paths");
+const YAML = require("yaml");
 
 const TEMPLATES = path.join(__dirname, "..", "..", "templates");
 const FILES = [
   { from: "AGENTS.template.md", to: "AGENTS.md" },
-  { from: "CLAUDE.template.md", to: "CLAUDE.md" },
   { from: "facts.template.yaml", to: ".agentlintel/facts.yaml" },
   { from: "guard.template.json", to: ".agentlintel/guard.json" },
   { from: "exemplars.template.yaml", to: ".agentlintel/exemplars.yaml" },
 ];
-const DEFAULT_PATTERN = "vertical-slice";
+const SLICE_PATTERN = "vertical-slice";
 const UNIVERSAL_FIXTURES = ["secrets.no-logging", "exemption.audited"];
 
 function gitText(root, args) {
@@ -41,7 +42,7 @@ function enclosingGitMetadata(root) {
   }
 }
 
-function initIndexBoundaryProblem(root, adapters) {
+function initIndexBoundaryProblem(root, adapters, skills) {
   const inside = gitText(root, ["rev-parse", "--is-inside-work-tree"]);
   if (inside == null)
     return enclosingGitMetadata(root)
@@ -55,7 +56,8 @@ function initIndexBoundaryProblem(root, adapters) {
   const output = gitText(root, ["ls-files", "--stage", "-z"]);
   if (output == null) return "Git index could not be read";
 
-  const targets = [".agentlintel", ".agents/skills", "AGENTS.md", "CLAUDE.md"];
+  const targets = [".agentlintel", "AGENTS.md"];
+  if (skills) targets.push(".agents/skills");
   if (adapters) targets.push(...ADAPTER_FILES.map((mapping) => mapping.to));
   for (const entry of output.split("\0").filter(Boolean)) {
     const match = entry.match(/^(120000|160000) [^\t]+\t([\s\S]+)$/);
@@ -77,7 +79,7 @@ function generatedFixtureNames() {
       if (entry.isDirectory()) names.add(entry.name);
   };
   collect(path.join(TEMPLATES, "conformance"));
-  for (const pattern of availablePatterns().filter((name) => name !== DEFAULT_PATTERN))
+  for (const pattern of availablePatterns().filter((name) => name !== SLICE_PATTERN))
     collect(path.join(TEMPLATES, "patterns", pattern, "conformance"));
   return names;
 }
@@ -99,6 +101,10 @@ function writeTargetSafe(root, targetPath, log, requireDirectory = false) {
         return false;
       }
       const final = index === segments.length - 1;
+      if (final && !requireDirectory && !stat.isFile()) {
+        log.push(`ERROR init target must be a regular file: ${relative}`);
+        return false;
+      }
       if ((!final || requireDirectory) && !stat.isDirectory()) {
         log.push(`ERROR init target ancestor is not a directory: ${path.relative(root, cursor)}`);
         return false;
@@ -119,10 +125,11 @@ function availablePatterns() {
         .readdirSync(patternsDir)
         .filter((name) => fs.statSync(path.join(patternsDir, name)).isDirectory())
     : [];
-  return [DEFAULT_PATTERN, ...packs].sort();
+  return [SLICE_PATTERN, ...packs].sort();
 }
 
 const ADAPTER_FILES = [
+  { from: "CLAUDE.template.md", to: "CLAUDE.md" },
   { from: "adapters/cursor.mdc", to: ".cursor/rules/agentlintel.mdc" },
   { from: "adapters/windsurf.md", to: ".windsurf/rules/agentlintel.md" },
   {
@@ -204,7 +211,7 @@ function copyDirInto(sourceDir, targetDir, { force = false, log, prefix, root })
   return ok;
 }
 
-function copyFile(mapping, root, { force, log }) {
+function copyFile(mapping, root, { force, log, content }) {
   const sourcePath = path.join(TEMPLATES, mapping.from);
   const targetPath = path.join(root, mapping.to);
 
@@ -213,15 +220,65 @@ function copyFile(mapping, root, { force, log }) {
     return false;
   }
   if (!writeTargetSafe(root, targetPath, log)) return false;
-  if (fs.existsSync(targetPath) && !force) {
-    log.push(`skip  ${mapping.to} (exists; use --force to overwrite)`);
+  if (fs.existsSync(targetPath) && !force && content === undefined) {
+    log.push(`keep  ${mapping.to}`);
     return true;
   }
 
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  fs.copyFileSync(sourcePath, targetPath);
+  if (content === undefined) fs.copyFileSync(sourcePath, targetPath);
+  else fs.writeFileSync(targetPath, content);
   log.push(`write ${mapping.to}`);
   return true;
+}
+
+// Only an explicit user choice creates a registered example. A directory
+// suggestion from explain is never promoted to policy automatically.
+function exampleFiles(root, input, log) {
+  const file = input.replace(/\\/g, "/").replace(/^\.\//, "");
+  const target = path.join(root, file);
+  const guard = JSON.parse(fs.readFileSync(path.join(TEMPLATES, "guard.template.json"), "utf8"));
+  const dir = path.posix.dirname(file);
+  const scope = dir === "." ? file : dir + "/**";
+  if (/[\[\]{}]/.test(scope) || matchAny(guard.forbidden, file)) {
+    log.push("ERROR --example cannot create a write zone for this path. Choose an allowed directory without brackets or braces.");
+    return null;
+  }
+  if (!file || /[:*?\x00-\x1f\x7f]/.test(file) || path.posix.isAbsolute(file) ||
+      path.posix.normalize(file) !== file || file.startsWith("../") ||
+      /(^|\/)(\.git|\.agentlintel|node_modules|\.?venv)(\/|$)/i.test(file) ||
+      !safeRegularRepoFile(root, target) ||
+      gitText(root, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", file])
+        ?.replace(/^100(?:644|755) [a-f0-9]+ 0\t/, "") !== file + "\0") {
+    log.push("ERROR --example requires one tracked regular file inside this Git repository. Use a relative path.");
+    return null;
+  }
+  guard.zones = [
+    { id: "example", allow: [scope] },
+    { id: "setup", allow: ["AGENTS.md", ".agentlintel/**", ".agents/skills/**",
+      "package.json", "package-lock.json", ...ADAPTER_FILES.map((m) => m.to)] },
+  ];
+  const outputs = {
+    ".agentlintel/guard.json": JSON.stringify(guard, null, 2) + "\n",
+    ".agentlintel/exemplars.yaml": YAML.stringify({ version: 2, exemplars: [{
+      id: "local", shape: "local", path: file, demonstrates: "Local structure and conventions.",
+    }] }),
+  };
+  // A second init can finish a bare starter. Never replace custom policy.
+  for (const { from, to } of FILES) {
+    if (!outputs[to]) continue;
+    const dest = path.join(root, to);
+    if (!writeTargetSafe(root, dest, log)) return null;
+    if (!fs.existsSync(dest)) continue;
+    const current = fs.readFileSync(dest, "utf8").replace(/\r\n/g, "\n");
+    if (current === fs.readFileSync(path.join(TEMPLATES, from), "utf8").replace(/\r\n/g, "\n")) continue;
+    if (current !== outputs[to] && to.endsWith("exemplars.yaml")) {
+      log.push(`ERROR ${to} already contains project settings. Register the example there.`);
+      return null;
+    }
+    delete outputs[to];
+  }
+  return outputs;
 }
 
 function resetConformanceFixtures(root, pattern, log) {
@@ -261,8 +318,10 @@ function init(
     adapters = false,
     hooks = false,
     engineAdapters = false,
-    pattern = DEFAULT_PATTERN,
-    patternExplicit = pattern !== DEFAULT_PATTERN,
+    skills = false,
+    example,
+    pattern = fromV1 ? SLICE_PATTERN : "custom",
+    patternExplicit = pattern !== "custom",
   } = {},
 ) {
   const log = [];
@@ -276,15 +335,18 @@ function init(
       ],
     };
 
-  const indexProblem = initIndexBoundaryProblem(root, adapters);
+  const indexProblem = initIndexBoundaryProblem(root, adapters, skills);
   if (indexProblem)
     return { ok: false, log: [`ERROR ${indexProblem}`] };
 
-  // Optional flags force only their own generated files. An explicit pattern
-  // force resets rules + shipped fixtures; only bare force/migration resets
-  // the full scaffold.
-  const optionalOnly = adapters || hooks || engineAdapters;
-  const coreForce = force && (fromV1 || (!optionalOnly && !patternExplicit));
+  const optional = adapters || hooks || engineAdapters || skills;
+  if (force && !patternExplicit && !fromV1 && !optional)
+    return { ok: false, log: ["ERROR --force needs an explicit pattern, migration or optional component."] };
+  if (example !== undefined && fromV1)
+    return { ok: false, log: ["ERROR migrate before registering an example."] };
+  const contents = example === undefined ? {} : exampleFiles(root, example, log);
+  if (!contents) return { ok: false, log };
+  const coreForce = force && fromV1;
   const patternForce = force && (coreForce || patternExplicit);
 
   const decisionsDir = path.join(root, ".agentlintel", "decisions");
@@ -318,7 +380,9 @@ function init(
 
   for (const mapping of FILES)
     if (!migratedTargets.has(mapping.to))
-      ok = copyFile(mapping, root, { force: coreForce, log }) && ok;
+      ok = copyFile(mapping, root, {
+        force: coreForce && mapping.to !== "AGENTS.md", log, content: contents[mapping.to],
+      }) && ok;
 
   let wrotePattern = false;
   let patternRefused = false;
@@ -330,8 +394,8 @@ function init(
     } else if (fs.existsSync(rulesPath) && !patternForce) {
       patternRefused = true;
       log.push(
-        optionalOnly && force
-          ? "note  preserved existing .agentlintel/rules.yaml while regenerating optional files"
+        !patternExplicit
+          ? "note  preserved existing .agentlintel/rules.yaml and fixtures"
           : `note  pattern '${pattern}' NOT applied - .agentlintel/rules.yaml exists (use --force to replace it)`,
       );
     } else {
@@ -343,7 +407,7 @@ function init(
         const copied = copyFile(
           {
             from:
-              pattern === DEFAULT_PATTERN
+              pattern === SLICE_PATTERN
                 ? "rules.template.yaml"
                 : `patterns/${pattern}/rules.yaml`,
             to: ".agentlintel/rules.yaml",
@@ -365,7 +429,7 @@ function init(
   // rules.yaml the pattern was refused permission to replace.
   const conformanceDir = path.join(root, ".agentlintel", "conformance");
   if (!patternRefused && (wrotePattern || !fs.existsSync(conformanceDir))) {
-    if (pattern === DEFAULT_PATTERN) {
+    if (pattern === SLICE_PATTERN) {
       ok =
         copyDirInto(path.join(TEMPLATES, "conformance"), conformanceDir, {
           force: patternForce,
@@ -402,19 +466,15 @@ function init(
     log.push("write .agentlintel/conformance/ (fixtures for the starter rules)");
   }
 
-  ok =
-    copyDirInto(
-      path.join(TEMPLATES, "skills"),
-      path.join(root, ".agents", "skills"),
-      { force: coreForce, log, prefix: "skills", root },
-    ) && ok;
-  log.push(
-    "write .agents/skills/ (strangler-extraction, mirror-exemplar, audit-architecture)",
-  );
+  if (skills) {
+    ok = copyDirInto(path.join(TEMPLATES, "skills"), path.join(root, ".agents", "skills"),
+      { force, log, prefix: "skills", root }) && ok;
+    log.push("check .agents/skills/ for available workflows");
+  }
 
   if (adapters) {
     for (const mapping of ADAPTER_FILES)
-      ok = copyFile(mapping, root, { force, log }) && ok;
+      ok = copyFile(mapping, root, { force: force && mapping.to !== "CLAUDE.md", log }) && ok;
     log.push(
       "note  adapters are content-free pointers; verify fails them if they drift from the template",
     );
@@ -467,22 +527,14 @@ function init(
     );
   }
 
-  log.push("");
-  log.push("Next steps:");
-  log.push("  1. Run `agentlintel verify` - it should pass out of the box.");
-  log.push(
-    "  2. Fill in .agentlintel/facts.yaml - every fact needs a passing machine check.",
-  );
-  log.push("  3. Register one canonical exemplar in .agentlintel/exemplars.yaml.");
-  log.push(
-    "  4. Edit AGENTS.md - keep it under 150 lines; it is the only always-load.",
-  );
-  log.push(
-    "  5. Trim .agentlintel/rules.yaml; set must_match: true on rules once their paths exist.",
-  );
-  log.push(
-    "  6. Wire CI with full history: `agentlintel verify --strict --base <target-sha>` on every PR. A rule that does not run in CI does not exist.",
-  );
+  if (ok) {
+    if (log.includes("keep  AGENTS.md"))
+      log.push("Keep your AGENTS.md. Include these steps if missing.");
+    log.push("Run `npx agentlintel explain --path <file> --compact`, affected tests and `npx agentlintel verify`.");
+    if (!example && wrotePattern)
+      log.push("Before strict CI, register a real example and narrow guard.json. For a fresh starter use `agentlintel init --example <tracked-file>`.");
+    log.push("Review write zones. Commit the contract. Run `agentlintel verify --strict --base <target-sha>` in CI.");
+  }
 
   return { ok, log };
 }

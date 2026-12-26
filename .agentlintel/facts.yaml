@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# AGENTLINTEL v2 facts. LAW: every fact carries a machine check and is
+# AGENTLINTEL facts. Every fact carries a machine check and is
 # re-verified on every `agentlintel verify` run. A fact without a passing
 # check is a build failure, not a stale comment.
 #
@@ -64,15 +64,22 @@ facts:
     claim: "The framework spec is SPEC.md at repo root (<= 500 lines)"
     check: { type: line_count_max, path: SPEC.md, max: 500 }
 
-  # The framework's own budgets, machine-checked ("budgets without measurement
-  # are wishes" was v1's post-mortem). ~8KB = ~2K tokens at ~4 bytes/token.
+  # Measure LF-normalized input bytes. Token usage depends on the client.
   - id: agents-md-lines
     claim: "AGENTS.md stays within the always-load budget (<= 150 lines)"
     check: { type: line_count_max, path: AGENTS.md, max: 150 }
 
   - id: agents-md-bytes
-    claim: "AGENTS.md uses at most 7KB of the 8KB approximate always-load budget"
-    check: { type: byte_count_max, path: AGENTS.md, max: 7168 }
+    claim: "Framework instructions use at most 400 bytes"
+    check: { type: byte_count_max, path: AGENTS.md, max: 400 }
+
+  - id: adopter-instructions-bytes
+    claim: "Default project instructions use at most 320 bytes"
+    check: { type: byte_count_max, path: tools/agentlintel-cli/templates/AGENTS.template.md, max: 320 }
+
+  - id: adopter-path-first
+    claim: "The default instructions start discovery from the target path"
+    check: { type: file_contains, path: tools/agentlintel-cli/templates/AGENTS.template.md, pattern: "agentlintel explain --path <file> --compact" }
 
   - id: agent-loop-lean-recipe
     claim: "The documented agent loop stays token-lean: diff-scoped, quiet, bailing, no dynamic runs, fixtures skipped"
@@ -83,8 +90,8 @@ facts:
     check: { type: file_contains, path: tools/agentlintel-cli/templates/AGENTS.template.md, pattern: "verify --diff --quiet --bail --no-run --skip-fixtures" }
 
   - id: skill-frontmatter-bytes
-    claim: "All standard skill frontmatters share the remaining 1KB always-load budget"
-    check: { type: frontmatter_byte_count_max, pattern: ".agents/skills/*/SKILL.md", max: 1024 }
+    claim: "All five skill headers together use at most 400 bytes"
+    check: { type: frontmatter_byte_count_max, pattern: ".agents/skills/*/SKILL.md", max: 400 }
 
   - id: three-skills
     claim: "Exactly the five reference skills ship - concept creep is a bug"

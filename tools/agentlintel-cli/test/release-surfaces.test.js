@@ -174,7 +174,7 @@ test('publishing docs match the release workflow and action coordinates', () => 
   assert.match(docs, /npm ci --no-audit --no-fund/);
   assert.match(docs, /npm run release:check/);
   assert.match(docs, /npm pack --dry-run --json/);
-  assert.match(docs, /npm i -D @agentlintel\/cli@alpha/);
+  assert.ok(docs.includes(`npm install -D --save-exact @agentlintel/cli@${version}`));
   assert.match(docs, /agentlintel-cli\.tgz/);
   assert.ok(docs.includes(
     `lishan-fernando/AGENTLINTEL/.github/actions/agentlintel@v${version}`,
@@ -183,7 +183,11 @@ test('publishing docs match the release workflow and action coordinates', () => 
 
 test('adopter snippets pin the current package version where they name a release', () => {
   const version = require('../package.json').version;
-  for (const rel of ['README.md', 'tools/agentlintel-cli/README.md', '.pre-commit-hooks.yaml']) {
+  const lock = require('../package-lock.json');
+  assert.strictEqual(ROOT_PACKAGE.version, version);
+  assert.strictEqual(lock.version, version);
+  assert.strictEqual(lock.packages[''].version, version);
+  for (const rel of ['README.md', 'tools/agentlintel-cli/README.md', '.pre-commit-hooks.yaml', '.github/actions/agentlintel/action.yml']) {
     assert.ok(read(rel).includes(`v${version}`), `${rel} must mention current package version`);
   }
 });

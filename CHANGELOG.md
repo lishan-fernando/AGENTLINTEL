@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### v3.0.0
+
+- Start with a short AGENTS.md, two neutral checks and their fixtures.
+  Add workflows with `--skills` and editor pointers with `--adapters`.
+- Use `init --example <tracked-file>` to seed a registry and bounded write
+  paths. Bare `--force` is rejected. Select the component to replace.
+- Discover relevant examples by path. Compact output includes rule messages,
+  fact checks and the purpose of each example. Suggestions remain advisory.
+- Exclude ignored runtime output from the policy walk. Check external
+  evidence against Git before executing commands.
+- Existing version 2 contracts remain valid. For the previous starter, use
+  `init --pattern vertical-slice --skills --adapters` on a new project.
+
 ## v2.0.0-alpha.17 - 2026-09-22
 
 - Adds opt-in `--timing` and `--progress` to the CLI and GitHub Action.

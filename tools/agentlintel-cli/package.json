@@ -1,7 +1,7 @@
 {
   "name": "@agentlintel/cli",
-  "version": "2.0.0-alpha.17",
-  "description": "Deterministic architecture gate for AI-agent codebases: verified facts, enforceable rules, conformance fixtures, write-boundary guard.",
+  "version": "3.0.0",
+  "description": "Find project rules and examples for a file. Check architecture changes locally and in CI.",
   "keywords": [
     "ai",
     "ai-agents",

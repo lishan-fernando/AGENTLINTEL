@@ -1,8 +1,8 @@
 {
   "name": "agentlintel",
-  "version": "2.0.0-alpha.17",
+  "version": "3.0.0",
   "private": true,
-  "description": "AgentLintel - deterministic architecture gate for AI-agent codebases. Monorepo root.",
+  "description": "AgentLintel repository. Local project guidance and architecture checks for coding agents.",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://github.com/lishan-fernando/AGENTLINTEL",
   "repository": {

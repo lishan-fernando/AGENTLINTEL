@@ -45,6 +45,7 @@ test('report renders deterministic next steps for common gate failures', () => {
   assert.match(markdown, /## Next Steps/);
   assert.match(markdown, /Make stale facts true again/);
   assert.match(markdown, /Fix rule violations in code/);
+  assert.match(markdown, /Owner and Decision.*exact rule, file and expiry/);
   assert.match(markdown, /inside `guard\.json` write zones/);
   assert.match(markdown, /Rule weakening requires a new append-only ADR/);
   assert.match(markdown, /Fact weakening requires a new append-only ADR/);

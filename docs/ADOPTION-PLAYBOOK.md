@@ -1,53 +1,63 @@
-# Adoption Playbook
+# Adoption guide
 
-Goal: first verified PR in about 30 minutes, then tighten rules as the repo
-proves its shape.
+## New project
 
-## Start
+Install the CLI as a development dependency using the [quick start](../README.md#try-it).
+Work from the Git root. Ensure Git ignores `node_modules/`.
 
-```bash
-npm i -D @agentlintel/cli@alpha
-npx agentlintel init
-npx agentlintel verify
-```
+| If you want to | Start with |
+|---|---|
+| Explore conventions before choosing an example | `npx agentlintel init` |
+| Start with a file you trust | `npx agentlintel init --example src/billing/create.ts` |
+| Install the previous reference pattern | `npx agentlintel init --pattern vertical-slice` |
+| Check JS or TS dependencies | `npx agentlintel init --pattern layered-3tier` or `--pattern mvvm` |
 
-Use the GitHub Release tarball only when you need an exact pinned artifact or a
-registry-free fallback:
+Choose one starter. The default `custom` pack has two rules. You can add
+`--example` to a pattern or finish an unchanged bare starter later.
+The nominated file must be a regular tracked file. Use a relative path.
+The generated write zone covers its folder and descendants. For a root
+file, the example zone covers that file alone. The setup zone covers
+governance files, integration pointers and the npm manifests.
 
-```bash
-npm i -D https://github.com/lishan-fernando/AGENTLINTEL/releases/download/v2.0.0-alpha.17/agentlintel-cli.tgz
-```
+## First change
 
-Choose a pattern only when the default vertical-slice rules do not fit:
+1. Run `npx agentlintel explain --path src/billing/refund.ts --compact`.
+   Inspect the matching implementation and its tests. For an ambiguous
+   match, specify a registered `--shape`. Review any unregistered suggestion.
+2. Check `guard.json`. Include the source and test paths you need.
+   Replace the starter `**/*` zone before enabling strict CI. An empty
+   example registry also blocks strict CI.
+3. Add a checked project fact for a convention that matters. Add passing
+   and failing cases for each new rule. Remove unused starter rules and
+   their fixture directories together. Enable `must_match: true` on
+   required scopes.
+4. If you have an existing AGENTS.md, keep your guidance and copy the short
+   [discovery and check steps](../tools/agentlintel-cli/templates/AGENTS.template.md).
+   Use `init --skills` for optional workflows and `init --adapters` for
+   editor pointers. The installer preserves existing project instructions.
+5. Run affected tests and `npx agentlintel verify`. Commit the setup.
+   Test `npx agentlintel verify --strict --base <target-sha>` with full history.
+   Use the target branch commit for a PR. A partial scan cannot pass strict CI.
+6. Protect the workflow, contracts, checker source, configuration and lockfiles
+   with required code-owner review. Review executable checks before running
+   them. Record an explicit decision when changing a registered implementation.
+   The decision records the reason. Review establishes authorization.
 
-```bash
-npx agentlintel init --pattern layered-3tier
-npx agentlintel init --pattern mvvm
-npx agentlintel init --pattern custom
-```
+## Upgrade from v2
 
-Use `--from-v1` only for an existing v1 or `.ai-governance` layout. The
-migrator keeps derivable checks, marks the rest `pending`, and writes
-`.agentlintel/MIGRATION.md`.
-
-## First PR Checklist
-
-- Fill `facts.yaml` with paths/commands the machine can check.
-- Register one real exemplar in `exemplars.yaml`.
-- Replace the starter `**/*` guard zone with the smallest writable paths.
-- Delete starter rules that do not apply.
-- Keep `must_match: false` only for deliberate future-carrier rules; flip to
-  `true` once matching paths exist.
-- Wire CI with the exact-version Action, or run
-  `agentlintel verify --strict --base <target-sha>` with the actual PR base.
-- Check out full history (`fetch-depth: 0` in GitHub Actions); the CLI never
-  fetches a missing comparison ref.
-- Protect `AGENTS.md`, `.agentlintel/**`, `.agents/skills/**`, and the gate
-  workflow with CODEOWNERS and required code-owner review. ADRs provide
-  rationale, not authenticated approval.
-- Protect every `engine: external` checker entrypoint, its config, and its
-  dependency lockfile with the same required review.
-- Add `init --hooks` only after local verify is green.
+- Update the package. Keep the existing version 2 documents, fixtures and ADRs.
+  Run `explain` and `verify` before changing the contract. No conversion is required.
+- Existing projects can shorten AGENTS.md independently. Review any facts
+  that check its contents. Keep custom guards and register additional examples
+  directly in `exemplars.yaml`.
+- Ordinary `init` preserves an existing rule set. Bare `--force` is refused.
+  An explicit forced pattern replaces the rules and resets shipped fixture
+  directories. Save local customizations before switching.
+- Commit the external checker, config and lockfiles named in each rule's
+  `evidence` list. Missing, ignored or nonregular evidence blocks execution.
+- Preserve the existing review workflow. For GitHub Actions use full history
+  and a trusted, pinned Action revision after release. For fork PRs, run
+  commands in a trusted environment only after review.
 
 ## Brownfield Rollout
 
@@ -61,9 +71,8 @@ migrator keeps derivable checks, marks the rest `pending`, and writes
    or maintain a violation snapshot file.
 5. Turn warnings and introduced violations into blockers with a full trusted
    `verify --strict --base <target-sha>` run; strict rejects skipped work.
-6. Use bounded exemptions only for reviewed exceptions—not as a bulk legacy
-   baseline:
-   `Reason`, `Approver`, `Expires`, `Owner`.
+6. Give each exception a Reason, Approver, Expires, Owner and Decision.
+   The ADR must authorize the exact rule, file and expiry.
 
 ## Native Engines
 
@@ -130,13 +139,5 @@ members:
   - app-web
 ```
 
-Run `agentlintel verify --workspace` from the workspace root. Each member must
+Run `npx agentlintel verify --workspace` from the workspace root. Each member must
 be a real Git repository top-level.
-
-## Claim Boundary
-
-Say: "AgentLintel gives AI-agent repos a deterministic architecture gate."
-Also say: "Built-in rules are a portable floor; deep checks should use
-project-native tools through `engine: external`."
-Do not claim proven causal impact until the benchmark protocol has produced
-public results.

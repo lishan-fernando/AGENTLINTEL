@@ -354,7 +354,7 @@ function migrate(root) {
       "## Cards -> Skills",
       "",
       `v1 task cards in \`${v1.name}/cards/\` become standard Agent Skills under \`.agents/skills/<name>/SKILL.md\`.`,
-      "The three reference skills (strangler-extraction, mirror-exemplar, audit-architecture) are scaffolded by init; port project-specific cards by hand - most card prose becomes the SKILL.md body unchanged.",
+      "Use `npx agentlintel init --skills` for optional workflows. Review and port project-specific cards separately.",
       "",
     );
 

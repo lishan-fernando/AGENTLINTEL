@@ -169,7 +169,7 @@ test('repository scopes reject absolute paths and unsupported glob syntax', () =
   }
 });
 
-test('missing core contract files are explicit strict-mode failures', () => {
+function committedKernel() {
   const root = tmpDir();
   git(root, 'init -q');
   git(root, 'config user.email t@t.t');
@@ -188,7 +188,64 @@ test('missing core contract files are explicit strict-mode failures', () => {
   write(root, 'src/a.ts', 'export {}');
   git(root, 'add -A');
   git(root, 'commit -q -m init');
+  return { root, files };
+}
 
+test('only ignored runtime output is outside the governance walk', () => {
+  const { root } = committedKernel();
+  const options = { base: 'HEAD', strict: true };
+  fs.appendFileSync(path.join(root, '.git/info/exclude'),
+    '\n.agentlintel/runtime/*\n!.agentlintel/runtime/visible.ts\n.agents/skills/runtime/\n');
+  write(root, '.agentlintel/runtime/worktree/.agentlintel/rules.yaml', 'generated');
+  write(root, '.agentlintel/runtime/plan.json', '{}');
+  const clean = verify(root, options);
+  assert.ok(clean.ok, [...clean.errors, ...clean.warnings].join('\n'));
+
+  const paths = ['.agentlintel/runtime/visible.ts', '.agents/skills/runtime/SKILL.md'];
+  for (const file of paths) write(root, file, 'policy');
+  const dirty = verify(root, options);
+  for (const file of paths)
+    assert.ok(dirty.warnings.some((w) => w.includes(`GOVERNANCE-UNTRACKED [${file}]`)));
+});
+
+test('ignored runtime files cannot supply facts, examples or executable evidence', () => {
+  const { root, files } = committedKernel();
+  const file = '.agentlintel/runtime/check.js';
+  fs.appendFileSync(path.join(root, '.git/info/exclude'), '\n.agentlintel/runtime/\n');
+  write(root, file, 'process.exit(0)');
+  for (const rel of ['.agentlintel/facts.yaml', '.agentlintel/exemplars.yaml'])
+    write(root, rel, files[rel].replace('src/a.ts', file));
+  write(root, '.agentlintel/rules.yaml', [
+    'version: 2',
+    'rules:',
+    '  - id: external.check',
+    '    severity: error',
+    '    engine: external',
+    `    evidence: [${file}]`,
+    `    run: "node ${file}"`,
+    '    message: check',
+  ].join('\n'));
+  const check = () => verify(root, { base: 'HEAD', skipFixtures: true });
+  let result = check();
+  assert.equal(result.facts[0].ok, false);
+  assert.equal(result.exemplars[0].ok, false);
+  assert.match(result.external_engines[0].status, /^skipped/);
+  assert.ok(result.rule_config.some((error) => error.includes(file)));
+  git(root, `add -f ${file}`);
+  result = check();
+  assert.equal(result.facts[0].ok, true);
+  assert.equal(result.exemplars[0].ok, true);
+  assert.deepEqual(result.rule_config, []);
+
+  const blob = git(root, `hash-object -w ${file}`).trim();
+  git(root, `update-index --add --cacheinfo 120000,${blob},${file}`);
+  result = check();
+  assert.match(result.external_engines[0].status, /^skipped/);
+  assert.ok(result.rule_config.some((error) => error.includes(file)));
+});
+
+test('missing core contract files are explicit strict-mode failures', () => {
+  const { root, files } = committedKernel();
   for (const [rel, warning] of [
     ['.agentlintel/facts.yaml', 'FACTS-ABSENT'],
     ['.agentlintel/rules.yaml', 'RULES-ABSENT'],

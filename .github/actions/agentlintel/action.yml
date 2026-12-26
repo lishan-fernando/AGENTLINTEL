@@ -3,10 +3,10 @@
 # AgentLintel GitHub Action - runs the deterministic architecture gate
 # against the calling repository. Minimal adopter workflow:
 #
-#   - uses: actions/checkout@v4
+#   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 #     with:
 #       fetch-depth: 0
-#   - uses: lishan-fernando/AGENTLINTEL/.github/actions/agentlintel@v2.0.0-alpha.17
+#   - uses: lishan-fernando/AGENTLINTEL/.github/actions/agentlintel@v3.0.0
 #     with:
 #       strict: "true"
 #

@@ -1609,32 +1609,22 @@ function nonRegularFactProblem(nonRegularPaths, value, type) {
   return `check path enters opaque Git mode ${covered.mode} boundary: ${covered.path}`;
 }
 
-function isGovernanceArtifact(file) {
-  if (file === "AGENTS.md" || file === "CLAUDE.md") return true;
-  if (file.startsWith(".agentlintel/reports/")) return false;
-  if (file.startsWith(".agentlintel/") || file.startsWith(".agents/skills/"))
-    return true;
-  return ADAPTERS.some((adapter) => adapter.file === file);
-}
-
 function untrackedGovernanceArtifacts(root, inventory) {
   if (inventory.source !== "git" || !inventory.tracked) return [];
-  // Filesystem scan (not the Git inventory) so ignored governance artifacts
-  // are caught too, but scoped to governance roots instead of the full tree.
-  const candidates = [];
-  for (const dir of [".agentlintel", ".agents/skills"]) {
+  // Runtime output can contain entire worktrees. Only Git-visible runtime
+  // files participate. Walk other policy roots even when Git ignores them.
+  const candidates = inventory.files.filter((file) => file.startsWith(".agentlintel/runtime/"));
+  for (const dir of [KERNEL_DIR, ".agents/skills"]) {
     const absolute = path.join(root, dir);
     if (!safeRepoDirectory(root, absolute)) continue;
-    for (const file of walk(absolute, { skipPrefixes: ["reports"] }))
+    const skipPrefixes = dir === KERNEL_DIR ? ["reports", "runtime"] : [];
+    for (const file of walk(absolute, { skipPrefixes }))
       candidates.push(`${dir}/${file}`);
   }
   const rootFiles = ["AGENTS.md", "CLAUDE.md", ...ADAPTERS.map((adapter) => adapter.file)];
   for (const file of rootFiles)
     if (pathEntryExists(path.join(root, file))) candidates.push(file);
-  return candidates
-    .filter(isGovernanceArtifact)
-    .filter((file) => !inventory.tracked.has(file))
-    .sort();
+  return candidates.filter((file) => !inventory.tracked.has(file)).sort();
 }
 
 function normalizedText(value) {
@@ -2130,16 +2120,15 @@ function validateRuleDecisionRefs(
   return problems;
 }
 
-function validateExternalEvidenceFiles(root, rules) {
+function validateExternalEvidenceFiles(root, rules, tracked, nonRegularPaths) {
   const problems = [];
-  for (const rule of rules || []) {
-    if (rule.engine !== "external") continue;
-    for (const file of rule.evidence || [])
-      if (!safeRegularRepoFile(root, path.join(root, file)))
+  for (const rule of rules)
+    for (const file of rule.evidence)
+      if ((tracked && !tracked.has(file)) || coveringNonRegular(nonRegularPaths, file) ||
+          !safeRegularRepoFile(root, path.join(root, file)))
         problems.push(
-          `RULE-CONFIG [${rule.id}] external evidence '${file}' must be a regular repository file`,
+          `RULE-CONFIG [${rule.id}] external evidence '${file}' must be a regular repository file tracked by Git`,
         );
-  }
   return problems;
 }
 
@@ -2531,14 +2520,18 @@ function verify(root, options = {}) {
   // --bail. Build one inventory so every mode sees the same evidence.
   const inventory = repositoryInventory(root);
   const untrackedGovernance = untrackedGovernanceArtifacts(root, inventory);
+  const ruleSet = kernel.rules ? preparedRuleSet(kernel.rules) : null;
+  const evidenceErrors = validateExternalEvidenceFiles(
+    root, ruleSet?.externalRules || [], inventory.tracked, nonRegularPaths,
+  );
+  if (ruleSet) ruleSet.configErrors.push(...evidenceErrors);
   const hasDynamicChecks = Boolean(
     kernel.facts && Array.isArray(kernel.facts.facts) &&
       kernel.facts.facts.some((fact) => fact && fact.check && fact.check.type === "command") ||
-    !diffMode && kernel.rules && Array.isArray(kernel.rules.rules) &&
-      kernel.rules.rules.some((rule) => rule && rule.engine === "external"),
+    !diffMode && ruleSet?.externalRules.length,
   );
   const runRequested = options.run !== false && !inventory.error &&
-    untrackedGovernance.length === 0;
+    untrackedGovernance.length === 0 && evidenceErrors.length === 0;
   const dynamicStateBefore = runRequested && hasDynamicChecks && inventory.source === "git"
     ? gitStateFingerprint(root) : null;
   const dynamicUnavailable = runRequested && hasDynamicChecks &&
@@ -2590,15 +2583,12 @@ function verify(root, options = {}) {
     }
   }
 
-  const ruleSet = kernel.rules ? preparedRuleSet(kernel.rules) : null;
   if (ruleSet)
     ruleSet.configErrors.push(...validateRuleDecisionRefs(
       root,
       ruleSet.all,
       { nonRegularPaths },
     ));
-  if (ruleSet)
-    ruleSet.configErrors.push(...validateExternalEvidenceFiles(root, ruleSet.all));
   const ruleIndex = ruleSet
     ? new Map(ruleSet.all.map((rule) => [rule.id, rule]))
     : new Map();
@@ -2936,6 +2926,8 @@ module.exports = {
   verifyFacts,
   runRulesOnFiles,
   ruleApplies,
+  ruleScansFile,
+  isSkippedPrefix,
   preparedRuleSet,
   runExternalRules,
   applySuppression,
