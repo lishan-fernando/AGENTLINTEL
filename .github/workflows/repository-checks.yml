@@ -70,7 +70,7 @@ jobs:
       - name: Verify (the gate, eating our own dog food)
         env:
           AGENTLINTEL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: node tools/agentlintel-cli/bin/agentlintel.js verify --dir . --strict --base "$AGENTLINTEL_BASE"
+        run: node tools/agentlintel-cli/bin/agentlintel.js verify --dir . --strict --owners --base "$AGENTLINTEL_BASE"
 
       - name: GitHub Action smoke test
         uses: ./.github/actions/agentlintel

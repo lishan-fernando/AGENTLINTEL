@@ -69,9 +69,8 @@ Changes to a registered implementation or a weaker policy require a new
 decision record with exact authority. Protect the workflow and policy files
 with required owner review. A decision record alone cannot prove approval.
 
-For a faster check while editing, use
-`npx agentlintel verify --diff --quiet --bail --no-run --skip-fixtures`.
-This omits checks. Run the full gate before merge.
+For a faster check while editing, use `npx agentlintel check`. It scans
+changed files only and skips commands and fixtures. Run the full gate before merge.
 
 ## Choose what to add
 

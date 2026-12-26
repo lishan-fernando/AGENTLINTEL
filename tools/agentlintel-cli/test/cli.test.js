@@ -149,7 +149,8 @@ facts:
   - { id: cmd, claim: Build, check: { type: command, run: TOP_SECRET } }`);
   write(root, '.agentlintel/rules.yaml', `version: 2
 rules:
-  - { id: imports, severity: error, engine: regex, forbidden: [internal], message: Use public imports }`);
+  - { id: imports, severity: error, engine: regex, forbidden: [internal], message: Use public imports }
+  - { id: audit, severity: error, engine: exemptions, marker: X-EXEMPT, required_fields: [Expires, Decision], within_lines: 5, message: Audit markers }`);
   write(root, '.agentlintel/exemplars.yaml', `version: 2
 exemplars:
   - { id: base, shape: handler, path: src/base.ts, demonstrates: Validate input }`);
@@ -159,12 +160,69 @@ exemplars:
   assert.match(result.stdout, /Keep handlers small.*42/);
   assert.match(result.stdout, /Use public imports/);
   assert.match(result.stdout, /src\/base\.ts.*Validate input/);
-  assert.doesNotMatch(result.stdout, /TOP_SECRET/);
+  assert.doesNotMatch(result.stdout, /TOP_SECRET|Audit markers|decisions:|context:/);
   const json = run([...args, '--json']);
   assert.doesNotMatch(json.stdout, /TOP_SECRET/);
   const data = JSON.parse(json.stdout);
   assert.strictEqual(data.exemplars[0].shape, 'handler');
+  assert.strictEqual(data.rules.length, 2);
   assert.ok(data.context_budget.frontier_files.includes('src/base.ts'));
+});
+
+test('explain shows scoped facts with room left, the reason for a rule and when to ask', () => {
+  const root = tmpDir();
+  write(root, 'src/base.ts', 'a\nb\n');
+  write(root, '.agentlintel/facts.yaml', `version: 2
+facts:
+  - { id: cap, claim: Stay small, check: { type: line_count_max, path: src/base.ts, max: 9 } }
+  - { id: twin, claim: Copy lives in dist, applies_to: ["src/**"], check: { type: command, run: TOP_SECRET } }`);
+  write(root, '.agentlintel/rules.yaml', `version: 2
+rules:
+  - { id: imports, severity: error, engine: regex, adr: ADR-001, forbidden: [internal], message: Use public imports }`);
+  write(root, '.agentlintel/decisions/ADR-001-public-imports.md', '# Internals change weekly\n');
+  write(root, '.agentlintel/exemplars.yaml', `version: 2
+exemplars:
+  - { id: base, shape: handler, path: src/base.ts, demonstrates: Validate input }`);
+  const text = (file) => run(['explain', '--dir', root, '--path', file, '--compact']).stdout;
+  assert.match(text('src/base.ts'), /2 of max 9[\s\S]*Copy lives in dist[\s\S]*why: Internals change weekly[\s\S]*note: registered example/);
+  assert.doesNotMatch(run(['explain', '--dir', root, '--path', 'src/base.ts', '--json']).stdout, /TOP_SECRET/);
+  assert.match(text('lib/new.py'), /exemplars: none - ask which file to follow/);
+  assert.doesNotMatch(text('lib/new.py'), /Copy lives|registered example/);
+  write(root, '.agentlintel/facts.yaml', 'version: 2\nfacts:\n  - { id: bad, claim: Bad, applies_to: [], check: { type: path_exists, path: src } }');
+  assert.match(run(['verify', '--dir', root]).stdout, /applies_to must be a non-empty string array/);
+});
+
+test('a quiet pass names what it skipped and --owners needs a code owner on the base commit', () => {
+  const root = tmpDir();
+  const git = (...args) => spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: root });
+  const uncovered = () => JSON.parse(run(['verify', '--dir', root, '--owners', '--json']).stdout).owners_uncovered;
+  const commit = (text) => {
+    write(root, '.github/CODEOWNERS', text);
+    git('add', '-A');
+    git('commit', '-qm', 'owners');
+    return uncovered();
+  };
+  git('init', '-q');
+  write(root, '.agentlintel/rules.yaml', 'version: 2\nrules:\n  - { id: no.boom, severity: error, engine: regex, forbidden: [boom], message: no boom }\n');
+  assert.match(run(['check', '--dir', root]).stdout, /GATE PASSED \(not checked: unchanged files, fixtures\)/);
+  assert.strictEqual(commit('# nobody\n').length, 5);
+  assert.deepStrictEqual(commit('* @a\n/.agentlintel/decisions/\n'), ['.agentlintel/decisions/ADR-0-x.md']);
+  assert.deepStrictEqual(commit('.agentlintel/ @a\n'), []);
+  // An uncommitted edit cannot remove the reviewer.
+  write(root, '.github/CODEOWNERS', '');
+  assert.deepStrictEqual(uncovered(), []);
+  assert.match(run(['verify', '--dir', root, '--owners', '--skip-fixtures']).stdout, /GATE PASSED/);
+});
+
+test('check equals the documented fast verify recipe', () => {
+  const root = tmpDir();
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  write(root, '.agentlintel/rules.yaml', 'version: 2\nrules:\n  - { id: no.boom, severity: error, engine: regex, forbidden: [boom], message: no boom }\n');
+  write(root, 'src/a.ts', 'boom\n');
+  const fast = run(['check', '--dir', root]);
+  assert.strictEqual(fast.status, 1);
+  assert.strictEqual(fast.stdout, run(['verify', '--dir', root, '--diff', '--quiet', '--bail', '--no-run', '--skip-fixtures']).stdout);
+  assert.strictEqual(run(['check', '--strict']).status, 2);
 });
 
 test('explain uses verifier scopes and preserves explicit and external checks', () => {

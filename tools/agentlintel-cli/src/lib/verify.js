@@ -276,8 +276,12 @@ function inventoryPathProblem(files, relPath, { directory = false, absent = fals
 function factConfigProblem(fact) {
   if (typeof fact.id !== "string" || !validEntryId(fact.id)) return "invalid fact id";
   if (typeof fact.claim !== "string" || !fact.claim.trim()) return "claim must be non-empty";
-  if (Object.keys(fact).some((key) => !["id", "claim", "check"].includes(key)))
+  if (Object.keys(fact).some((key) => !["id", "claim", "check", "applies_to"].includes(key)))
     return "fact contains an unknown key";
+  // Optional globs that tell explain which paths this fact concerns.
+  if (fact.applies_to != null && (!Array.isArray(fact.applies_to) || !fact.applies_to.length ||
+      fact.applies_to.some((glob) => typeof glob !== "string" || !glob)))
+    return "applies_to must be a non-empty string array";
   const check = fact.check;
   if (!check || typeof check !== "object" || Array.isArray(check)) return "check must be an object";
   const fields = {
@@ -1506,6 +1510,28 @@ function checkAdapters(root, { nonRegularPaths = new Map() } = {}) {
   }
 
   return results;
+}
+
+// Read from the base commit: a diff cannot remove its own reviewer.
+function ownersUncovered(root, ref) {
+  const blob = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"]
+    .map((file) => gitBlob(root, ref, file)).find((entry) => entry.status === "read");
+  const lines = (blob ? blob.content : "").split(/\r?\n/)
+    .map((line) => line.replace(/#.*/, "").trim().split(/\s+/))
+    .filter(([pattern]) => pattern && !/^\^?\[/.test(pattern));
+  return ["rules.yaml", "facts.yaml", "guard.json", "exemplars.yaml", "decisions/ADR-0-x.md"]
+    .map((file) => `${KERNEL_DIR}/${file}`)
+    .filter((file) => {
+      let owners = 0;
+      // The last matching line wins, and a line without owners removes them.
+      for (const [pattern, ...names] of lines) {
+        const bare = pattern.replace(/^\//, "");
+        const glob = pattern.replace(/\/$/, "").includes("/") ? bare : `**/${bare}`;
+        if (matchAny(glob.endsWith("/") ? [`${glob}**`] : [glob, `${glob}/**`], file))
+          owners = names.length;
+      }
+      return !owners;
+    });
 }
 
 function checkViolationBaseline(root, base, rules, currentViolations, { partial = false } = {}) {
@@ -2750,10 +2776,13 @@ function verify(root, options = {}) {
 
   if (baseResolution.error) errors.push(`BASE ${baseResolution.error}`);
   if (inventory.error) errors.push(inventory.error);
-  for (const file of untrackedGovernance)
+  result.untracked_governance = untrackedGovernance;
+  if (untrackedGovernance.length) {
+    const more = untrackedGovernance.length - 3;
     warnings.push(
-      `GOVERNANCE-UNTRACKED [${file}] verification inputs must be committed to participate in diffs and ratchets`,
+      `GOVERNANCE-UNTRACKED [${untrackedGovernance.slice(0, 3).join(", ")}${more > 0 ? `, +${more} more` : ""}] verification inputs must be committed to participate in diffs and ratchets`,
     );
+  }
   if (!base && inventory.source === "git")
     warnings.push("RATCHET-BASE no comparison base was provided; committed contract changes were not compared");
   if (diffMode)
@@ -2885,6 +2914,15 @@ function verify(root, options = {}) {
       errors.push(
         `RATCHET [guard.json] ${finding}; add an exact Authorizes-Weakening record to a new ADR in the same diff`,
       );
+
+  // An agent can write its own authorization, so a human still has to see it.
+  result.authorized_weakenings = [result.ratchet, result.fact_ratchet, result.exemplar_ratchet, result.guard_ratchet]
+    .reduce((total, entry) => total + (entry.unauthorized ? entry.findings.length - entry.unauthorized.length : 0), 0);
+  if (options.owners) {
+    result.owners_uncovered = ownersUncovered(root, base || "HEAD");
+    if (result.owners_uncovered.length)
+      errors.push(`OWNERS [${result.owners_uncovered.join(", ")}] has no code owner on the base branch; a diff could approve its own contract change`);
+  }
 
   for (const exemplar of result.exemplars)
     if (!exemplar.ok)

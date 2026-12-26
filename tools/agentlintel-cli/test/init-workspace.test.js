@@ -337,6 +337,16 @@ test('init --hooks writes a fail-closed Stop hook template', () => {
   assert.ok(fs.existsSync(stopHook));
   assert.match(fs.readFileSync(stopHook, 'utf8'), /CLI not found/);
   assert.ok(!fs.existsSync(path.join(root, '.agentlintel', 'hooks', 'pretooluse-hook.sh')));
+  const settings = path.join(root, '.claude', 'settings.json');
+  assert.match(fs.readFileSync(settings, 'utf8'), /"Stop"[\s\S]*CLAUDE_PROJECT_DIR[\s\S]*verify-hook\.sh/);
+  fs.writeFileSync(settings, '{"model":"x","hooks":{"Stop":[]}}');
+  init(root, { hooks: true });
+  init(root, { hooks: true });
+  const merged = JSON.parse(fs.readFileSync(settings, 'utf8'));
+  assert.deepStrictEqual([merged.model, merged.hooks.Stop.length], ['x', 1]);
+  fs.writeFileSync(settings, 'not json');
+  assert.ok(init(root, { hooks: true }).log.some((line) => line.includes('could not be merged')));
+  assert.strictEqual(fs.readFileSync(settings, 'utf8'), 'not json');
   assert.strictEqual(verify(root, {}).ok, true);
   fs.appendFileSync(stopHook, '\nExtra local rule\n');
   const drifted = verify(root, {});

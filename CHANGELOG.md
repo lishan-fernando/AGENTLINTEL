@@ -12,6 +12,13 @@
   fact checks and the purpose of each example. Suggestions remain advisory.
 - Exclude ignored runtime output from the policy walk. Check external
   evidence against Git before executing commands.
+- Add `agentlintel check`. Shorten compact `explain` text and the untracked
+  file warning. `secrets.no-logging` covers interpolation and concatenation.
+- Facts accept `applies_to`. `explain` shows the room left under a cap, the
+  decision behind a rule and when to ask for an example. A quiet pass lists
+  what it skipped. `verify --owners` requires a base-branch code owner for
+  the contract. `init --hooks` merges the Stop hook into
+  `.claude/settings.json`. `report` ranks noisy rules.
 - Existing version 2 contracts remain valid. For the previous starter, use
   `init --pattern vertical-slice --skills --adapters` on a new project.
 

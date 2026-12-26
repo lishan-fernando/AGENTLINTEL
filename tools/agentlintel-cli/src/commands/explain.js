@@ -193,24 +193,46 @@ function explainExemplars(root, doc, relPath, shape, nonRegularPaths) {
     }
     why = "registered sibling with the same extension and test or source role";
   }
-  return { exemplars: matches.map(({ id, path, shape, demonstrates }) => ({ id, path, shape, demonstrates, why })) };
+  return {
+    exemplars: matches.map(({ id, path, shape, demonstrates }) => ({ id, path, shape, demonstrates, why })),
+    // A new file with nothing to imitate: the agent should ask, not invent.
+    ...(matches.length || shape || pathEntryExists(path.join(root, relPath)) ? {} : { ask: true }),
+  };
 }
 
-function explainFacts(factsDoc, relPath) {
+// Current size of a capped file, so the remaining room is visible before an edit.
+function usedCount(root, check) {
+  if (!["line_count_max", "byte_count_max"].includes(check.type)) return null;
+  const file = path.join(root, String(check.path));
+  if (!safeRegularRepoFile(root, file)) return null;
+  try {
+    const text = fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+    if (check.type === "byte_count_max") return Buffer.byteLength(text);
+    return text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
+  } catch {
+    return null;
+  }
+}
+
+function explainFacts(root, factsDoc, relPath) {
   const facts = Array.isArray(factsDoc && factsDoc.facts) ? factsDoc.facts : [];
   return facts
     .filter((fact) => {
       const check = fact && fact.check;
-      if (!check || typeof check !== "object" || check.type === "command") return false;
+      if (!check || typeof check !== "object") return false;
+      if (Array.isArray(fact.applies_to) && fact.applies_to.some((glob) => matchGlob(glob, relPath)))
+        return true;
+      if (check.type === "command") return false;
       if (typeof check.path === "string")
         return relPath === check.path || relPath.startsWith(`${check.path}/`);
       return typeof check.pattern === "string" && matchGlob(check.pattern, relPath);
     })
-    .map((fact) => ({
-      id: fact.id,
-      claim: fact.claim,
-      check: fact.check,
-    }));
+    .map((fact) => {
+      const used = usedCount(root, fact.check);
+      // A command string is never shown to an agent.
+      const check = fact.check.type === "command" ? { type: "command" } : fact.check;
+      return { id: fact.id, claim: fact.claim, check, ...(used == null ? {} : { used }) };
+    });
 }
 
 function explainDecisions(root, relPath, rules) {
@@ -261,7 +283,7 @@ function compactResult(root, result) {
     ok: true,
     path: result.path,
     shape: result.shape || null,
-    facts: result.facts.map(({ id, claim, check }) => ({ id, claim: brief(claim), check })),
+    facts: result.facts.map(({ claim, ...fact }) => ({ ...fact, claim: brief(claim) })),
     rules: result.rules.map((rule) => ({
       id: rule.id,
       engine: rule.engine,
@@ -277,9 +299,11 @@ function compactResult(root, result) {
     exemplars: result.exemplars.map(({ id, path, shape, demonstrates }) => ({ id, path, shape, demonstrates: brief(demonstrates) })),
     ...(result.suggestion && { suggestion: result.suggestion }),
     ...(result.choices && { choices: result.choices }),
-    decisions: result.decisions.map(({ id, path: decisionPath }) => ({
+    ...(result.ask && { ask: true }),
+    decisions: result.decisions.map(({ id, path: decisionPath, title }) => ({
       id,
       ...(decisionPath ? { path: decisionPath } : {}),
+      ...(title ? { title } : {}),
     })),
   };
   const fullFiles = existingContextFiles(root);
@@ -326,7 +350,7 @@ function explain(root, { path: inputPath, shape = null, compact = false } = {}) 
     path: relPath,
     shape,
     kernel_present: Boolean(kernel.facts || kernel.rules),
-    facts: explainFacts(kernel.facts, relPath),
+    facts: explainFacts(root, kernel.facts, relPath),
     rules,
     guard: explainGuard(kernel.guard, relPath),
     ...explainExemplars(root, kernel.exemplars, relPath, shape, nonRegularPaths),
@@ -344,9 +368,9 @@ function brief(text) {
   return typeof text === "string" ? text.replace(/[\s\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) : "";
 }
 
-function factText({ id, claim, check }) {
+function factText({ id, claim, check, used }) {
   const limits = ["min", "max"].filter((key) => Number.isInteger(check[key]))
-    .map((key) => `${key} ${check[key]}`).join(", ");
+    .map((key) => `${key === "max" && used != null ? `${used} of ` : ""}${key} ${check[key]}`).join(", ");
   return `${id} - ${brief(claim)}${limits ? ` (${check.type}, ${limits})` : ""}`;
 }
 
@@ -355,16 +379,22 @@ function renderExplain(result) {
   const advice = result.suggestion ? [`suggestion: ${result.suggestion.path} - ${result.suggestion.why}`]
     : result.choices ? [`Multiple matches. Select --shape from ${result.choices.map(brief).join(", ")}`] : [];
   if (result.context_budget) {
-    const budget = result.context_budget;
+    // verify reports the exemption audit when a marker is written.
+    const rules = result.rules.filter((rule) => rule.engine !== "exemptions");
+    const why = (rule) => brief(arrayOf(rule.adr).map((id) =>
+      result.decisions.find((entry) => entry.id === String(id).toUpperCase())?.title)
+      .filter(Boolean).join("; "));
+    const registered = result.exemplars.some((entry) =>
+      result.path === entry.path || result.path.startsWith(`${entry.path}/`));
     return [
-      `agentlintel context frontier: ${result.path}${result.shape ? ` (${result.shape})` : ""}`,
-      `facts: ${result.facts.map(factText).join("\n  ") || "none"}`,
-      `rules: ${result.rules.map((rule) => `${rule.id} - ${brief(rule.message) || rule.engine}`).join("\n  ") || "none"}`,
+      `explain: ${result.path}${result.shape ? ` (${result.shape})` : ""}`,
+      ...(result.facts.length ? [`facts: ${result.facts.map(factText).join("\n  ")}`] : []),
+      `rules: ${rules.map((rule) => `${rule.id} - ${brief(rule.message) || rule.engine}${why(rule) ? ` (why: ${why(rule)})` : ""}`).join("\n  ") || "none"}`,
       `guard: ${result.guard.status}`,
-      `exemplars: ${result.exemplars.map((entry) => `${entry.path} - ${brief(entry.demonstrates)}`).join("\n  ") || "none"}`,
+      `exemplars: ${result.exemplars.map((entry) => `${entry.path} - ${brief(entry.demonstrates)}`).join("\n  ") || (result.ask ? "none - ask which file to follow" : "none")}`,
+      ...(registered ? ["note: registered example. Strict CI needs a decision record to change it."] : []),
       ...advice,
-      `decisions: ${result.decisions.map((entry) => entry.path || entry.id).join(", ") || "none"}`,
-      `context: ${budget.frontier_bytes}/${budget.full_bytes} bytes (${budget.reduction_percent}% reduction; target ${budget.target_percent}%)`,
+      ...(result.decisions.length ? [`decisions: ${result.decisions.map((entry) => entry.path || entry.id).join(", ")}`] : []),
     ].join("\n");
   }
 

@@ -8,6 +8,7 @@ const HELP = `agentlintel v3 - find local examples, check architecture and verif
 
 Usage:
   agentlintel init [--dir <root>] [opts]
+  agentlintel check [--dir <root>] [--base <ref>] [--json]
   agentlintel verify [--dir <root>] [opts]
   agentlintel report [--dir <root>] [opts]
   agentlintel explain --path <file> [--shape <shape>] [--compact] [--dir <root>] [--json]
@@ -18,9 +19,12 @@ init options:
   --pattern <name>  custom (default), vertical-slice, layered-3tier, mvvm
   --skills  --adapters  --hooks  --engine-adapters  --from-v1  --force
 
+check = verify --diff --quiet --bail --no-run --skip-fixtures
+
 verify/report options:
   --dir <root>  --base <ref>  --diff  --quiet  --bail  --workspace
   --json  --strict  --no-run  --skip-fixtures  --mode warn  --timing  --progress
+  --owners  Fail unless base-branch CODEOWNERS covers .agentlintel/
 
 explain options:
   --dir <root>  --path <file>  --shape <shape>  --compact  --json
@@ -53,14 +57,18 @@ const BOOLEAN_FLAGS = {
   "--compact": "compact",
   "--timing": "timing",
   "--progress": "progress",
+  "--owners": "owners",
 };
 const COMMAND_OPTIONS = {
   init: new Set(["dir", "pattern", "example", "skills", "fromV1", "adapters", "hooks", "engineAdapters", "force"]),
-  verify: new Set(["dir", "base", "diff", "quiet", "bail", "workspace", "json", "strict", "noRun", "skipFixtures", "mode", "timing", "progress"]),
-  report: new Set(["dir", "base", "diff", "quiet", "bail", "workspace", "json", "strict", "noRun", "skipFixtures", "mode", "timing", "progress"]),
+  check: new Set(["dir", "base", "json"]),
+  verify: new Set(["dir", "base", "diff", "quiet", "bail", "workspace", "json", "strict", "noRun", "skipFixtures", "mode", "timing", "progress", "owners"]),
+  report: new Set(["dir", "base", "diff", "quiet", "bail", "workspace", "json", "strict", "noRun", "skipFixtures", "mode", "timing", "progress", "owners"]),
   explain: new Set(["dir", "path", "shape", "compact", "json"]),
   gate: new Set(["dir", "config", "plan", "bundle", "output", "workers", "heartbeatMs", "json"]),
 };
+
+const CHECK_OPTIONS = { diff: true, quiet: true, bail: true, noRun: true, skipFixtures: true };
 
 function parseArgs(argv) {
   const parsed = { _: [], errors: [] };
@@ -105,6 +113,7 @@ function verifyOpts(options) {
     bail: options.bail,
     mode: options.mode,
     timing: options.timing,
+    owners: options.owners,
     onProgress: options.progress ? printProgress : undefined,
   };
 }
@@ -171,6 +180,8 @@ async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   }
 
   if (command === "init") return runInit(root, options);
+  if (command === "check")
+    return runVerifyOrReport("verify", root, { ...options, ...CHECK_OPTIONS });
   if (command === "verify" || command === "report")
     return runVerifyOrReport(command, root, options);
   if (command === "explain") return runExplain(root, options);
@@ -288,7 +299,14 @@ const QUIET_MAX = 3;
 
 function printQuiet(result) {
   if (result.ok) {
-    console.log("agentlintel: GATE PASSED");
+    // The receipt: a pass says what it did not look at.
+    const skipped = [
+      result.mode === "diff" && "unchanged files",
+      result.warnings.some((warning) => warning.startsWith("FIXTURES-SKIPPED")) && "fixtures",
+      [...result.facts, ...result.external_engines].some((entry) =>
+        entry.skipped || /^skipped/.test(entry.status || "")) && "commands",
+    ].filter(Boolean);
+    console.log(`agentlintel: GATE PASSED${skipped.length ? ` (not checked: ${skipped.join(", ")})` : ""}${ownerNote(result)}`);
     return;
   }
 
@@ -306,6 +324,12 @@ function printQuiet(result) {
   console.log(
     "agentlintel: GATE FAILED - fix the failure(s) above before finishing.",
   );
+}
+
+function ownerNote(result) {
+  return result.ok && result.authorized_weakenings
+    ? ` - ${result.authorized_weakenings} contract weakening(s) in this diff need owner review`
+    : "";
 }
 
 function printVerify(result) {
@@ -350,7 +374,7 @@ function printVerify(result) {
 
   for (const error of result.errors) console.log(`  FAIL ${error}`);
   for (const warning of result.warnings) console.log(`  warn ${warning}`);
-  console.log(result.ok ? "GATE PASSED" : "GATE FAILED");
+  console.log(`${result.ok ? "GATE PASSED" : "GATE FAILED"}${ownerNote(result)}`);
 }
 
 module.exports = {

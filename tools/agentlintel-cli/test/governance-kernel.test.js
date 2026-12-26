@@ -204,8 +204,8 @@ test('only ignored runtime output is outside the governance walk', () => {
   const paths = ['.agentlintel/runtime/visible.ts', '.agents/skills/runtime/SKILL.md'];
   for (const file of paths) write(root, file, 'policy');
   const dirty = verify(root, options);
-  for (const file of paths)
-    assert.ok(dirty.warnings.some((w) => w.includes(`GOVERNANCE-UNTRACKED [${file}]`)));
+  assert.deepStrictEqual(dirty.untracked_governance, paths);
+  assert.strictEqual(dirty.warnings.filter((w) => w.includes('GOVERNANCE-UNTRACKED')).length, 1);
 });
 
 test('ignored runtime files cannot supply facts, examples or executable evidence', () => {
@@ -574,9 +574,9 @@ test('ignored or untracked governance cannot masquerade as committed policy', ()
     'AGENTS.md',
     'CLAUDE.md',
   ])
-    assert.ok(result.warnings.some((warning) =>
-      warning.includes('GOVERNANCE-UNTRACKED') && warning.includes(file)),
-    `${file}:\n${result.warnings.join('\n')}`);
+    assert.ok(result.untracked_governance.includes(file),
+      `${file}:\n${result.untracked_governance.join('\n')}`);
+  assert.ok(result.warnings.some((warning) => warning.includes('GOVERNANCE-UNTRACKED')));
   assert.strictEqual(result.ok, false);
 });
 

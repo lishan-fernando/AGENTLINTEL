@@ -54,6 +54,9 @@ Check types:
 - `command`
 - `pending`
 
+Optional `applies_to` globs name the paths a fact concerns. `explain` shows
+the fact for those paths, and the current size beside a line or byte cap.
+
 Run untrusted PRs with `--no-run`; command facts execute shell. Executable
 checks run only from a committed Git snapshot, and changing versionable state
 during the gate is an error. YAML aliases are rejected in governance and
@@ -238,9 +241,10 @@ registered sibling by extension and test or source role. Multiple matches
 can require an explicit choice. A single suitable unregistered sibling is
 only a suggestion. The verifier never promotes it to a registered example.
 
-Compact text gives constraints, write status and examples. JSON includes
-structured evidence and a byte comparison. The byte comparison estimates
-the size of selected context, not the cost of a model request.
+Compact text gives constraints, write status and examples, without empty
+sections or the exemption audit. JSON includes structured evidence and a
+byte comparison. The byte comparison estimates the size of selected context,
+not the cost of a model request.
 
 ## Exemptions
 
@@ -264,6 +268,7 @@ authentication mechanism.
 
 ```text
 agentlintel init
+agentlintel check
 agentlintel verify
 agentlintel report
 agentlintel explain --path <file>
@@ -284,10 +289,18 @@ Other init options include `--pattern`, `--from-v1`, `--adapters`, `--hooks`,
 `--skills` and `--engine-adapters`. Use `--force` only with an explicit
 component, pattern or migration. A forced pattern replaces rules and the
 generated fixtures. A v1 migration uses the previous vertical-slice default.
+`--hooks` also merges a Stop hook into `.claude/settings.json` and keeps the
+other settings.
 
 Verify/report flags: `--dir`, `--base`, `--diff`, `--quiet`, `--bail`,
 `--workspace`, `--json`, `--strict`, `--no-run`, `--skip-fixtures`,
-`--mode warn`, `--progress`, `--timing`.
+`--mode warn`, `--progress`, `--timing`, `--owners`.
+
+`--owners` fails unless CODEOWNERS on the base commit gives every contract
+file an owner. A diff can still write its own `Authorizes-Weakening` record,
+so the gate reports how many it used and the owner's review is the approval.
+A quiet pass lists what it did not check. `report` ranks rules by exempted
+and legacy findings.
 
 Explain accepts `--dir`, `--path`, `--shape`, `--compact` and `--json`.
 
@@ -318,7 +331,8 @@ Runtime plans, bundles, caches, worktrees, and receipts live under the ignored
 concept. Cleanup requires an exact repository/source ownership marker and a
 registered worktree.
 
-Fast agent loop: `verify --diff --quiet --bail --no-run --skip-fixtures`.
+Fast agent loop: `check`, which accepts `--dir`, `--base` and `--json` and
+equals `verify --diff --quiet --bail --no-run --skip-fixtures`.
 Merge gate: `verify --strict --base <target-sha>`; CI must run this on every PR
 before merge. Strict mode rejects a missing comparison base and any skipped
 fixtures, diff-only scan, command fact, or external engine.

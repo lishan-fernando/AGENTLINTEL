@@ -41,3 +41,17 @@ Authorizes-Weakening: {"artifact":".agentlintel/exemplars.yaml","finding":"exemp
 Authorizes-Weakening: {"artifact":".agentlintel/exemplars.yaml","finding":"exemplar 'agent-skill' implementation changed at '.agents/skills/audit-architecture/SKILL.md'"}
 Authorizes-Weakening: {"artifact":".agentlintel/facts.yaml","finding":"fact 'agents-md-bytes' changed its asserted claim"}
 Authorizes-Weakening: {"artifact":".agentlintel/facts.yaml","finding":"fact 'skill-frontmatter-bytes' changed its asserted claim"}
+
+`agentlintel check` replaces the flag recipe. The secret logging rule covers
+interpolation and concatenation and ignores counters such as `tokenCount`.
+
+A diff can write its own authorization, so approval belongs to a code owner.
+`verify --owners` reads CODEOWNERS from the base commit, and a pass reports
+the weakening it accepted. Facts may name paths with `applies_to`, and
+`explain` shows them before an edit. The byte caps are recalibrated to
+858,000 versionable and 365,000 packaged bytes.
+
+Authorizes-Weakening: {"artifact":".agentlintel/facts.yaml","finding":"fact 'agent-loop-lean-recipe' changed checked file or pattern"}
+Authorizes-Weakening: {"artifact":".agentlintel/facts.yaml","finding":"fact 'adopter-template-lean-recipe' changed checked file or pattern"}
+Authorizes-Weakening: {"artifact":".agentlintel/rules.yaml","finding":"rule 'secrets.no-logging' removed forbidden pattern \"(console\\\\.(log|info|warn|error|debug)|logger?\\\\.(log|info|warn|error|debug|trace)|_logger\\\\.[a-z]+)\\\\s*\\\\([^)]*['\\\"`][^'\\\"`]*['\\\"`]\\\\s*,[^)]*\\\\b(password|passwd|[a-z0-9_]*token[a-z0-9_]*|api[_-]?key|[a-z0-9_]*secret[a-z0-9_]*|private[_-]?key|ssn|card[_-]?number|cvv)\\\\b\""}
+Authorizes-Weakening: {"artifact":".agentlintel/rules.yaml","finding":"rule 'secrets.no-logging' removed forbidden pattern \"(console\\\\.(log|info|warn|error|debug)|logger?\\\\.(log|info|warn|error|debug|trace)|_logger\\\\.[a-z]+)\\\\s*\\\\(\\\\s*(?!['\\\"`])(?:(?!['\\\"`]).)*\\\\b(password|passwd|[a-z0-9_]*token[a-z0-9_]*|api[_-]?key|[a-z0-9_]*secret[a-z0-9_]*|private[_-]?key|ssn|card[_-]?number|cvv)\\\\b\""}

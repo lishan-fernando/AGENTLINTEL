@@ -18,6 +18,8 @@ const FILES = [
 ];
 const SLICE_PATTERN = "vertical-slice";
 const UNIVERSAL_FIXTURES = ["secrets.no-logging", "exemption.audited"];
+const SETTINGS = ".claude/settings.json";
+const STOP_HOOK = 'sh "${CLAUDE_PROJECT_DIR}/.agentlintel/hooks/verify-hook.sh"';
 
 function gitText(root, args) {
   const result = spawnSync("git", args, {
@@ -42,7 +44,7 @@ function enclosingGitMetadata(root) {
   }
 }
 
-function initIndexBoundaryProblem(root, adapters, skills) {
+function initIndexBoundaryProblem(root, adapters, skills, hooks) {
   const inside = gitText(root, ["rev-parse", "--is-inside-work-tree"]);
   if (inside == null)
     return enclosingGitMetadata(root)
@@ -58,6 +60,7 @@ function initIndexBoundaryProblem(root, adapters, skills) {
 
   const targets = [".agentlintel", "AGENTS.md"];
   if (skills) targets.push(".agents/skills");
+  if (hooks) targets.push(SETTINGS);
   if (adapters) targets.push(...ADAPTER_FILES.map((mapping) => mapping.to));
   for (const entry of output.split("\0").filter(Boolean)) {
     const match = entry.match(/^(120000|160000) [^\t]+\t([\s\S]+)$/);
@@ -256,7 +259,7 @@ function exampleFiles(root, input, log) {
   guard.zones = [
     { id: "example", allow: [scope] },
     { id: "setup", allow: ["AGENTS.md", ".agentlintel/**", ".agents/skills/**",
-      "package.json", "package-lock.json", ...ADAPTER_FILES.map((m) => m.to)] },
+      "package.json", "package-lock.json", SETTINGS, ...ADAPTER_FILES.map((m) => m.to)] },
   ];
   const outputs = {
     ".agentlintel/guard.json": JSON.stringify(guard, null, 2) + "\n",
@@ -279,6 +282,36 @@ function exampleFiles(root, input, log) {
     delete outputs[to];
   }
   return outputs;
+}
+
+// Merge the Stop hook into the shared settings file. Other settings are kept.
+function wireStopHook(root, log) {
+  const target = path.join(root, SETTINGS);
+  if (!writeTargetSafe(root, target, log)) return false;
+  const plain = (value) => value != null && typeof value === "object" && !Array.isArray(value);
+  let settings = {};
+  try {
+    if (fs.existsSync(target)) settings = JSON.parse(fs.readFileSync(target, "utf8"));
+  } catch {
+    settings = null;
+  }
+  if (!plain(settings) || (settings.hooks != null && !plain(settings.hooks)) ||
+      (settings.hooks?.Stop != null && !Array.isArray(settings.hooks.Stop))) {
+    log.push(`note  ${SETTINGS} could not be merged. Add a Stop command hook yourself: ${STOP_HOOK}`);
+    return true;
+  }
+  if (JSON.stringify(settings).includes("verify-hook.sh")) {
+    log.push(`keep  ${SETTINGS}`);
+    return true;
+  }
+  settings.hooks = {
+    ...settings.hooks,
+    Stop: [...(settings.hooks?.Stop || []), { hooks: [{ type: "command", command: STOP_HOOK }] }],
+  };
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, JSON.stringify(settings, null, 2) + "\n");
+  log.push(`write ${SETTINGS} (Claude Code runs agentlintel check when a turn ends)`);
+  return true;
 }
 
 function resetConformanceFixtures(root, pattern, log) {
@@ -335,7 +368,7 @@ function init(
       ],
     };
 
-  const indexProblem = initIndexBoundaryProblem(root, adapters, skills);
+  const indexProblem = initIndexBoundaryProblem(root, adapters, skills, hooks);
   if (indexProblem)
     return { ok: false, log: [`ERROR ${indexProblem}`] };
 
@@ -506,15 +539,8 @@ function init(
       try {
         fs.chmodSync(path.join(root, ".agentlintel", "hooks", hook), 0o755);
       } catch {}
-    log.push(
-      "note  register the end-of-turn gate in Claude Code .claude/settings.json.",
-    );
-    log.push(
-      "      Invoke via the interpreter - exec bits do not survive Windows checkouts:",
-    );
-    log.push(
-      '        {"hooks":{"Stop":[{"hooks":[{"type":"command","command":"sh .agentlintel/hooks/verify-hook.sh"}]}]}}',
-    );
+    // Invoked through sh: exec bits do not survive Windows checkouts.
+    ok = wireStopHook(root, log) && ok;
   }
 
   if (!fs.existsSync(path.join(root, ".git"))) {

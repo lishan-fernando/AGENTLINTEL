@@ -83,11 +83,11 @@ facts:
 
   - id: agent-loop-lean-recipe
     claim: "The documented agent loop stays token-lean: diff-scoped, quiet, bailing, no dynamic runs, fixtures skipped"
-    check: { type: file_contains, path: AGENTS.md, pattern: "verify --diff --quiet --bail --no-run --skip-fixtures" }
+    check: { type: file_contains, path: AGENTS.md, pattern: "agentlintel\\.js check --dir" }
 
   - id: adopter-template-lean-recipe
     claim: "The adopter AGENTS template teaches the token-lean verify loop and explain-first context"
-    check: { type: file_contains, path: tools/agentlintel-cli/templates/AGENTS.template.md, pattern: "verify --diff --quiet --bail --no-run --skip-fixtures" }
+    check: { type: file_contains, path: tools/agentlintel-cli/templates/AGENTS.template.md, pattern: "npx agentlintel check" }
 
   - id: skill-frontmatter-bytes
     claim: "All five skill headers together use at most 400 bytes"
@@ -129,6 +129,16 @@ facts:
   - id: single-root-license-file
     claim: "Only the primary repo LICENSE stays at the root; secondary legal docs live below docs/ or the package"
     check: { type: file_absent, path: LICENSE-APACHE }
+
+  - id: mirrored-templates
+    claim: "Skills, fixtures and hooks have a second copy under tools/agentlintel-cli/templates; change both"
+    applies_to: [".agents/skills/**", ".agentlintel/conformance/**", ".agentlintel/hooks/**", "tools/agentlintel-cli/templates/**"]
+    check: { type: path_exists, path: tools/agentlintel-cli/templates/skills }
+
+  - id: byte-caps
+    claim: "Tracked and packaged bytes are capped in test/budget.test.js and test/package.test.js; run npm test before adding content"
+    applies_to: ["**/*"]
+    check: { type: file_contains, path: tools/agentlintel-cli/test/budget.test.js, pattern: "TRACKED_BYTE_BUDGET = \\d+;" }
 
   - id: root-license-policy-moved
     claim: "The license boundary map lives at docs/LEGAL.md, not as a second root license tab"

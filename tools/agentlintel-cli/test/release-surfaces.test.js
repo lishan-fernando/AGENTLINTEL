@@ -149,7 +149,7 @@ test('Copilot adapter is versioned and review-aware', () => {
 
 test('fast local hook keeps the token-lean agent-loop shape', () => {
   const hook = read('tools/agentlintel-cli/templates/hooks/verify-hook.sh');
-  assert.match(hook, /verify --diff --quiet --bail --no-run --skip-fixtures/);
+  assert.match(hook, /"\$bin" check 2>&1/);
   assert.match(hook, /exit 2/);
   assert.match(hook, /CLI not found/);
   assert.ok(!fs.existsSync(path.join(REPO, 'tools/agentlintel-cli/templates/hooks/pretooluse-hook.sh')));

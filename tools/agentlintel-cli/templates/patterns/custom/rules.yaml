@@ -40,8 +40,7 @@ rules:
     flags: i
     excludes: ["**/*.md", "**/*.test.*", "**/*.spec.*", "**/tests/**"]
     forbidden:
-      - "(console\\.(log|info|warn|error|debug)|logger?\\.(log|info|warn|error|debug|trace)|_logger\\.[a-z]+)\\s*\\(\\s*(?!['\"`])(?:(?!['\"`]).)*\\b(password|passwd|[a-z0-9_]*token[a-z0-9_]*|api[_-]?key|[a-z0-9_]*secret[a-z0-9_]*|private[_-]?key|ssn|card[_-]?number|cvv)\\b"
-      - "(console\\.(log|info|warn|error|debug)|logger?\\.(log|info|warn|error|debug|trace)|_logger\\.[a-z]+)\\s*\\([^)]*['\"`][^'\"`]*['\"`]\\s*,[^)]*\\b(password|passwd|[a-z0-9_]*token[a-z0-9_]*|api[_-]?key|[a-z0-9_]*secret[a-z0-9_]*|private[_-]?key|ssn|card[_-]?number|cvv)\\b"
+      - "(console\\.(log|info|warn|error|debug)|logger?\\.(log|info|warn|error|debug|trace)|_logger\\.[a-z]+)\\s*\\((?:(?:\\s*|[^)]*['\"`]\\s*[,+]\\s*)(?!['\"`])(?:(?!['\"`]).)*|[^)]*\\$\\{[^}]*)\\b(password|passwd|[a-z0-9_]*token|api[_-]?key|[a-z0-9_]*secret[a-z0-9_]*|private[_-]?key|ssn|card[_-]?number|cvv)\\b"
     message: "Never log secrets, tokens, PII, or regulated financial data. Log identifiers, redact the rest."
 
   - id: exemption.audited

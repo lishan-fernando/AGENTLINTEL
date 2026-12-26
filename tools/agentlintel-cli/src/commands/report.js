@@ -65,6 +65,19 @@ function renderReport(result) {
       lines.push(`| ${entry.kind} | ${entry.id} | ${entry.elapsedMs}ms | ${entry.status} |`);
   }
 
+  // Rules that are mostly exempted or grandfathered are the ones worth tightening.
+  const noise = new Map();
+  for (const violation of result.rule_violations)
+    if (violation.exempted || violation.legacy)
+      noise.set(violation.rule, (noise.get(violation.rule) || 0) + 1);
+  if (noise.size) {
+    lines.push("", "## Noisy Rules", "", "Exempted or legacy findings per rule.", "");
+    for (const [rule, count] of [...noise].sort((a, b) => b[1] - a[1]).slice(0, 5))
+      lines.push(`- ${tableCell(rule)}: ${count}`);
+  }
+  if (result.authorized_weakenings)
+    lines.push("", `**Owner review:** ${result.authorized_weakenings} contract weakening(s) are authorized inside this diff.`);
+
   const steps = nextSteps(result);
   if (steps.length) {
     lines.push("");
