@@ -1,6 +1,6 @@
 ---
 name: audit-architecture
-description: Use to audit architecture drift, dead code, stale docs, or conformance debt with file:line evidence.
+description: Audit architecture drift with evidence.
 ---
 
 # Audit Architecture
@@ -11,9 +11,9 @@ approved.
 
 ## Workflow
 
-1. Baseline: read facts, run `agentlintel verify`, and run declared build/test
+1. Baseline: read facts, run `npx agentlintel verify`, and run declared build/test
    commands. Record pass/fail output.
-2. Sweep: dead code, stale agent-facing text, five-rule conformance debt,
+2. Sweep: dead code, stale agent-facing text, fixture coverage,
    governance drift, and exemption ledger.
 3. Report to `.agentlintel/reports/<topic>/<YYYY-MM-DD>--<repo>.md`.
 

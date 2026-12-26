@@ -4,22 +4,27 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const HELP = `agentlintel v2 - deterministic architecture gate for AI-agent codebases
+const HELP = `agentlintel v3 - find local examples, check architecture and verify changes
 
 Usage:
   agentlintel init [--dir <root>] [opts]
+  agentlintel check [--dir <root>] [--base <ref>] [--json]
   agentlintel verify [--dir <root>] [opts]
   agentlintel report [--dir <root>] [opts]
   agentlintel explain --path <file> [--shape <shape>] [--compact] [--dir <root>] [--json]
   agentlintel gate <prepare|verify|apply> --config <file> [opts]
 
 init options:
-  --pattern <name> vertical-slice (default), layered-3tier, mvvm, custom
-  --from-v1  --adapters  --hooks  --engine-adapters  --force
+  --example <file>  Register a tracked example and scope the starter write zone
+  --pattern <name>  custom (default), vertical-slice, layered-3tier, mvvm
+  --skills  --adapters  --hooks  --engine-adapters  --from-v1  --force
+
+check = verify --diff --quiet --bail --no-run --skip-fixtures
 
 verify/report options:
   --dir <root>  --base <ref>  --diff  --quiet  --bail  --workspace
   --json  --strict  --no-run  --skip-fixtures  --mode warn  --timing  --progress
+  --owners  Fail unless base-branch CODEOWNERS covers .agentlintel/
 
 explain options:
   --dir <root>  --path <file>  --shape <shape>  --compact  --json
@@ -31,7 +36,7 @@ gate options:
 Exit codes: 0 gate passed, 1 gate findings, 2 invalid invocation/internal error.`;
 
 const VALUE_FLAGS = new Set([
-  "--dir", "--base", "--pattern", "--path", "--shape", "--mode",
+  "--dir", "--base", "--pattern", "--example", "--path", "--shape", "--mode",
   "--config", "--plan", "--bundle", "--output", "--workers", "--heartbeat-ms",
 ]);
 const BOOLEAN_FLAGS = {
@@ -46,19 +51,24 @@ const BOOLEAN_FLAGS = {
   "--force": "force",
   "--from-v1": "fromV1",
   "--adapters": "adapters",
+  "--skills": "skills",
   "--hooks": "hooks",
   "--engine-adapters": "engineAdapters",
   "--compact": "compact",
   "--timing": "timing",
   "--progress": "progress",
+  "--owners": "owners",
 };
 const COMMAND_OPTIONS = {
-  init: new Set(["dir", "pattern", "fromV1", "adapters", "hooks", "engineAdapters", "force"]),
-  verify: new Set(["dir", "base", "diff", "quiet", "bail", "workspace", "json", "strict", "noRun", "skipFixtures", "mode", "timing", "progress"]),
-  report: new Set(["dir", "base", "diff", "quiet", "bail", "workspace", "json", "strict", "noRun", "skipFixtures", "mode", "timing", "progress"]),
+  init: new Set(["dir", "pattern", "example", "skills", "fromV1", "adapters", "hooks", "engineAdapters", "force"]),
+  check: new Set(["dir", "base", "json"]),
+  verify: new Set(["dir", "base", "diff", "quiet", "bail", "workspace", "json", "strict", "noRun", "skipFixtures", "mode", "timing", "progress", "owners"]),
+  report: new Set(["dir", "base", "diff", "quiet", "bail", "workspace", "json", "strict", "noRun", "skipFixtures", "mode", "timing", "progress", "owners"]),
   explain: new Set(["dir", "path", "shape", "compact", "json"]),
   gate: new Set(["dir", "config", "plan", "bundle", "output", "workers", "heartbeatMs", "json"]),
 };
+
+const CHECK_OPTIONS = { diff: true, quiet: true, bail: true, noRun: true, skipFixtures: true };
 
 function parseArgs(argv) {
   const parsed = { _: [], errors: [] };
@@ -103,6 +113,7 @@ function verifyOpts(options) {
     bail: options.bail,
     mode: options.mode,
     timing: options.timing,
+    owners: options.owners,
     onProgress: options.progress ? printProgress : undefined,
   };
 }
@@ -125,6 +136,10 @@ function maybeWorkspace(root) {
 
 async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   const [command, ...rest] = argv;
+  if (command === "--version" && !rest.length) {
+    console.log(require("../package.json").version);
+    return 0;
+  }
   const options = parseArgs(rest);
   const root = path.resolve(options.dir || cwd);
 
@@ -132,7 +147,8 @@ async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
     !command ||
     command === "help" ||
     command === "--help" ||
-    command === "-h"
+    command === "-h" ||
+    (Object.hasOwn(COMMAND_OPTIONS, command) && rest.length === 1 && ["--help", "-h"].includes(rest[0]))
   ) {
     console.log(HELP);
     return 0;
@@ -143,7 +159,7 @@ async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
     return 2;
   }
 
-  const allowed = COMMAND_OPTIONS[command];
+  const allowed = Object.hasOwn(COMMAND_OPTIONS, command) && COMMAND_OPTIONS[command];
   const inapplicable = allowed && Object.keys(options)
     .find((key) => !["_", "errors"].includes(key) && !allowed.has(key));
   if (inapplicable) {
@@ -164,6 +180,8 @@ async function main(argv = process.argv.slice(2), cwd = process.cwd()) {
   }
 
   if (command === "init") return runInit(root, options);
+  if (command === "check")
+    return runVerifyOrReport("verify", root, { ...options, ...CHECK_OPTIONS });
   if (command === "verify" || command === "report")
     return runVerifyOrReport(command, root, options);
   if (command === "explain") return runExplain(root, options);
@@ -195,6 +213,8 @@ function runInit(root, options) {
     force: options.force,
     fromV1: options.fromV1,
     adapters: options.adapters,
+    skills: options.skills,
+    example: options.example,
     hooks: options.hooks,
     engineAdapters: options.engineAdapters,
     pattern: options.pattern,
@@ -279,7 +299,14 @@ const QUIET_MAX = 3;
 
 function printQuiet(result) {
   if (result.ok) {
-    console.log("agentlintel: GATE PASSED");
+    // The receipt: a pass says what it did not look at.
+    const skipped = [
+      result.mode === "diff" && "unchanged files",
+      result.warnings.some((warning) => warning.startsWith("FIXTURES-SKIPPED")) && "fixtures",
+      [...result.facts, ...result.external_engines].some((entry) =>
+        entry.skipped || /^skipped/.test(entry.status || "")) && "commands",
+    ].filter(Boolean);
+    console.log(`agentlintel: GATE PASSED${skipped.length ? ` (not checked: ${skipped.join(", ")})` : ""}${ownerNote(result)}`);
     return;
   }
 
@@ -297,6 +324,12 @@ function printQuiet(result) {
   console.log(
     "agentlintel: GATE FAILED - fix the failure(s) above before finishing.",
   );
+}
+
+function ownerNote(result) {
+  return result.ok && result.authorized_weakenings
+    ? ` - ${result.authorized_weakenings} contract weakening(s) in this diff need owner review`
+    : "";
 }
 
 function printVerify(result) {
@@ -341,7 +374,7 @@ function printVerify(result) {
 
   for (const error of result.errors) console.log(`  FAIL ${error}`);
   for (const warning of result.warnings) console.log(`  warn ${warning}`);
-  console.log(result.ok ? "GATE PASSED" : "GATE FAILED");
+  console.log(`${result.ok ? "GATE PASSED" : "GATE FAILED"}${ownerNote(result)}`);
 }
 
 module.exports = {

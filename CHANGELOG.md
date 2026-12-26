@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### v3.0.0
+
+- Start with a short AGENTS.md, two neutral checks and their fixtures.
+  Add workflows with `--skills` and editor pointers with `--adapters`.
+- Use `init --example <tracked-file>` to seed a registry and bounded write
+  paths. Bare `--force` is rejected. Select the component to replace.
+- Discover relevant examples by path. Compact output includes rule messages,
+  fact checks and the purpose of each example. Suggestions remain advisory.
+- Exclude ignored runtime output from the policy walk. Check external
+  evidence against Git before executing commands.
+- Add `agentlintel check`. Shorten compact `explain` text and the untracked
+  file warning. `secrets.no-logging` covers interpolation and concatenation.
+- Facts accept `applies_to`. `explain` shows the room left under a cap, the
+  decision behind a rule and when to ask for an example. A quiet pass lists
+  what it skipped. `verify --owners` requires a base-branch code owner for
+  the contract. `init --hooks` merges the Stop hook into
+  `.claude/settings.json`. `report` ranks noisy rules.
+- Existing version 2 contracts remain valid. For the previous starter, use
+  `init --pattern vertical-slice --skills --adapters` on a new project.
+
 ## v2.0.0-alpha.17 - 2026-09-22
 
 - Adds opt-in `--timing` and `--progress` to the CLI and GitHub Action.

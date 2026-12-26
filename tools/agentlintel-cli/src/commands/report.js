@@ -65,6 +65,19 @@ function renderReport(result) {
       lines.push(`| ${entry.kind} | ${entry.id} | ${entry.elapsedMs}ms | ${entry.status} |`);
   }
 
+  // Rules that are mostly exempted or grandfathered are the ones worth tightening.
+  const noise = new Map();
+  for (const violation of result.rule_violations)
+    if (violation.exempted || violation.legacy)
+      noise.set(violation.rule, (noise.get(violation.rule) || 0) + 1);
+  if (noise.size) {
+    lines.push("", "## Noisy Rules", "", "Exempted or legacy findings per rule.", "");
+    for (const [rule, count] of [...noise].sort((a, b) => b[1] - a[1]).slice(0, 5))
+      lines.push(`- ${tableCell(rule)}: ${count}`);
+  }
+  if (result.authorized_weakenings)
+    lines.push("", `**Owner review:** ${result.authorized_weakenings} contract weakening(s) are authorized inside this diff.`);
+
   const steps = nextSteps(result);
   if (steps.length) {
     lines.push("");
@@ -148,7 +161,7 @@ function nextSteps(result) {
 
   if (violations.some((violation) => !violation.exempted && !violation.legacy)) {
     addStep(
-      "Fix rule violations in code, or add a bounded `AGENTLINTEL-EXEMPT` block with Reason, Approver, Expires, and Owner.",
+      "Fix rule violations in code. An `AGENTLINTEL-EXEMPT` block needs Reason, Approver, Expires, Owner and Decision. The ADR must authorize the exact rule, file and expiry.",
     );
   }
 
@@ -196,7 +209,7 @@ function nextSteps(result) {
 
   if (warnings.some((warning) => warning.includes("EXEMPLARS-EMPTY"))) {
     addStep(
-      "Register one real canonical implementation in `exemplars.yaml` before asking agents to generate that shape.",
+      "Register a canonical implementation in `exemplars.yaml`. For an unchanged starter use `npx agentlintel init --example <tracked-file>`.",
     );
   }
 

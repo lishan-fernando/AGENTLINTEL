@@ -110,7 +110,7 @@ test('pattern packs do not generate vertical-slice-only AGENTS instructions', ()
   const root = tmpDir();
   init(root, { pattern: 'mvvm' });
   const agents = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
-  assert.match(agents, /selected\s+pattern/i);
+  assert.match(agents, /explain --path <file> --compact/);
   assert.doesNotMatch(agents, /A slice is one business capability/);
   assert.doesNotMatch(agents, /Result<T, E>/);
 });
@@ -180,7 +180,7 @@ test('a directory merely named conformance/ is NOT a gate bypass', () => {
 
 test('orphaned fixture directories are surfaced', () => {
   const root = tmpDir();
-  init(root, {});
+  init(root, { pattern: 'vertical-slice' });
   const rules = path.join(root, '.agentlintel', 'rules.yaml');
   fs.writeFileSync(rules, fs.readFileSync(rules, 'utf8').replace(/  - id: domain\.purity[\s\S]*?(?=  - id: identity)/, ''));
   const result = verify(root, {});
@@ -242,7 +242,7 @@ test('forced pattern switches reset generated fixtures but preserve project cont
 
 test('forcing an optional adapter never resets rules, facts, or skills', () => {
   const root = tmpDir();
-  init(root, { pattern: 'mvvm' });
+  init(root, { pattern: 'mvvm', skills: true });
   const rulesPath = path.join(root, '.agentlintel', 'rules.yaml');
   const factsPath = path.join(root, '.agentlintel', 'facts.yaml');
   const skillPath = path.join(root, '.agents', 'skills', 'mirror-exemplar', 'SKILL.md');

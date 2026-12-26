@@ -19,7 +19,7 @@ const PKG = require('../package.json');
 // ADR-029's safe-paths and git-state extractions, and ADR-030's
 // SARIF/native-analyzer adapter surface.
 // ADR-031 adds the reviewable strict-gate transaction runtime.
-const NPM_UNPACKED_BYTE_BUDGET = 361000;
+const NPM_UNPACKED_BYTE_BUDGET = 365000;
 
 let packCache = null;
 
@@ -151,7 +151,7 @@ test('runtime JavaScript ships as reviewable source, not minified blobs', () => 
 test('packaged README contains install, quick start, and CI anchors', () => {
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
   assert.ok(readme.includes(`releases/download/v${PKG.version}/agentlintel-cli.tgz`));
-  assert.match(readme, /npm i -D @agentlintel\/cli@alpha/);
+  assert.ok(readme.includes(`npm install -D --save-exact @agentlintel/cli@${PKG.version}`));
   assert.match(readme, /npx agentlintel init/);
   assert.match(readme, /npx agentlintel verify/);
   assert.ok(readme.includes(
@@ -169,6 +169,7 @@ test('packed tarball installs and boots the adopter quick start', () => {
   assert.strictEqual(install.status, 0, install.stderr || install.stdout);
 
   const bin = path.join(appDir, 'node_modules', '@agentlintel', 'cli', 'bin', 'agentlintel.js');
+  assert.strictEqual(runNode([bin, '--version'], appDir).stdout.trim(), PKG.version);
   const help = runNode([bin, 'help'], appDir);
   assert.strictEqual(help.status, 0, help.stderr || help.stdout);
   assert.match(help.stdout, /agentlintel init/);
@@ -184,4 +185,35 @@ test('packed tarball installs and boots the adopter quick start', () => {
   const report = runNode([bin, 'report', '--json'], appDir);
   assert.strictEqual(report.status, 0, report.stderr || report.stdout);
   assert.strictEqual(JSON.parse(report.stdout).ok, true);
+
+  const git = (...args) => {
+    const r = spawnSync('git', args, { cwd: appDir, encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const commit = (subject) => git('-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+    '-c', 'commit.gpgSign=false', 'commit', '-qm', subject);
+  git('init', '-q');
+  fs.writeFileSync(path.join(appDir, '.gitignore'), 'node_modules/\n');
+  fs.mkdirSync(path.join(appDir, 'src'));
+  fs.writeFileSync(path.join(appDir, 'src/create.ts'), 'export const create = () => true;\n');
+  git('add', '.gitignore', 'src', 'package.json');
+  commit('Existing project');
+  const base = git('rev-parse', 'HEAD');
+  const register = runNode([bin, 'init', '--example', 'src/create.ts'], appDir);
+  assert.strictEqual(register.status, 0, register.stdout + register.stderr);
+  git('add', 'AGENTS.md', '.agentlintel');
+  commit('Add the starter');
+  const explain = runNode([bin, 'explain', '--path', 'src/update.ts', '--compact'], appDir);
+  assert.strictEqual(explain.status, 0, explain.stderr);
+  assert.match(explain.stdout, /src\/create\.ts/);
+  const check = () => runNode([bin, 'verify', '--strict', '--base', base], appDir);
+  const clean = check();
+  assert.strictEqual(clean.status, 0, clean.stdout + clean.stderr);
+  fs.writeFileSync(path.join(appDir, 'src/update.ts'), 'console.log(password);\n');
+  fs.writeFileSync(path.join(appDir, 'outside.ts'), 'export {};\n');
+  const fail = check();
+  assert.strictEqual(fail.status, 1, fail.stdout + fail.stderr);
+  assert.match(fail.stdout, /secrets\.no-logging.*src\/update.ts/);
+  assert.match(fail.stdout, /outside\.ts/);
 });

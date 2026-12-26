@@ -1,9 +1,7 @@
-# AgentLintel v2 Specification
+# AgentLintel v3 Specification
 
-AgentLintel is a deterministic architecture gate for AI-agent codebases. It is
-metadata plus a CLI, not a runtime.
-
-Version: 2.0.0-alpha.17
+AgentLintel 3.0.0 provides file-specific guidance and checks project policies.
+It reads and writes version 2 contract files. Keep existing files on upgrade.
 
 ## Laws
 
@@ -11,7 +9,8 @@ Version: 2.0.0-alpha.17
 2. A rule exists only if a machine can fail a PR over it.
 3. Six concepts: facts, rules, guard, exemplars, skills, decisions.
 4. Ride standards: `AGENTS.md` and `SKILL.md`.
-5. Always-load stays under about 2K tokens.
+5. The generated `AGENTS.md` fits in 320 bytes. The framework's own
+   instructions and five skill headers together fit in 800 bytes after LF normalization.
 
 ## Files
 
@@ -27,8 +26,8 @@ CLAUDE.md
 .agentlintel/conformance/<rule-id>/cases/<case>/
 ```
 
-`CLAUDE.md` is the one-line `@AGENTS.md` compatibility import, not a second
-instruction source.
+`init --adapters` includes the optional one-line `@AGENTS.md` import for
+Claude Code. Existing project instructions are preserved during ordinary setup.
 
 ## Facts
 
@@ -54,6 +53,9 @@ Check types:
 - `glob_count`
 - `command`
 - `pending`
+
+Optional `applies_to` globs name the paths a fact concerns. `explain` shows
+the fact for those paths, and the current size beside a line or byte cap.
 
 Run untrusted PRs with `--no-run`; command facts execute shell. Executable
 checks run only from a committed Git snapshot, and changing versionable state
@@ -181,8 +183,8 @@ Reference rules: `slice.no-deep-imports`, `domain.purity`,
 `identity.no-auth-import`, `secrets.no-logging`, `boundary.validation`,
 `error-code.format`, `exemption.audited`.
 
-Pattern packs are rule presets selected by `init --pattern`: `vertical-slice`,
-`layered-3tier`, `mvvm`, or `custom`.
+The default `custom` pack includes `secrets.no-logging` and `exemption.audited`.
+Use `init --pattern` to select `vertical-slice`, `layered-3tier`, `mvvm` or `custom`.
 
 ## Fixtures
 
@@ -232,7 +234,17 @@ exemplars:
     demonstrates: "Public surface, Result, validation, tests"
 ```
 
-If no exemplar matches, the agent should stop and ask for one.
+Use `explain --path <file> --compact` before an edit. A requested `--shape`
+selects matching registrations. Otherwise the command checks the exact file
+and containing registered directories. For a new path it can also match a
+registered sibling by extension and test or source role. Multiple matches
+can require an explicit choice. A single suitable unregistered sibling is
+only a suggestion. The verifier never promotes it to a registered example.
+
+Compact text gives constraints, write status and examples, without empty
+sections or the exemption audit. JSON includes structured evidence and a
+byte comparison. The byte comparison estimates the size of selected context,
+not the cost of a model request.
 
 ## Exemptions
 
@@ -256,6 +268,7 @@ authentication mechanism.
 
 ```text
 agentlintel init
+agentlintel check
 agentlintel verify
 agentlintel report
 agentlintel explain --path <file>
@@ -265,14 +278,31 @@ agentlintel gate verify --config <json> --plan <json>
 agentlintel gate apply --config <json> --bundle <json>
 ```
 
-Init flags: `--pattern`, `--from-v1`, `--adapters`, `--hooks`,
-`--engine-adapters`, `--force`.
+Use `init --example <tracked-file>` for a new project or unchanged starter.
+The path must be a regular Git file. The starter allows its directory, or the
+single file at the root, and explicit setup paths. Review the guard before
+committing. Existing customized guards stay intact. Edit a custom registry
+directly. A bare starter keeps its permissive guard and empty registry until
+configured. Both produce warnings in a Git checkout and block strict CI.
+
+Other init options include `--pattern`, `--from-v1`, `--adapters`, `--hooks`,
+`--skills` and `--engine-adapters`. Use `--force` only with an explicit
+component, pattern or migration. A forced pattern replaces rules and the
+generated fixtures. A v1 migration uses the previous vertical-slice default.
+`--hooks` also merges a Stop hook into `.claude/settings.json` and keeps the
+other settings.
 
 Verify/report flags: `--dir`, `--base`, `--diff`, `--quiet`, `--bail`,
 `--workspace`, `--json`, `--strict`, `--no-run`, `--skip-fixtures`,
-`--mode warn`.
+`--mode warn`, `--progress`, `--timing`, `--owners`.
 
-Explain flags: `--dir`, `--path`, `--json`.
+`--owners` fails unless CODEOWNERS on the base commit gives every contract
+file an owner. A diff can still write its own `Authorizes-Weakening` record,
+so the gate reports how many it used and the owner's review is the approval.
+A quiet pass lists what it did not check. `report` ranks rules by exempted
+and legacy findings.
+
+Explain accepts `--dir`, `--path`, `--shape`, `--compact` and `--json`.
 
 Exit codes: `0` passed, `1` gate findings, `2` invalid invocation or internal
 error.
@@ -301,7 +331,8 @@ Runtime plans, bundles, caches, worktrees, and receipts live under the ignored
 concept. Cleanup requires an exact repository/source ownership marker and a
 registered worktree.
 
-Fast agent loop: `verify --diff --quiet --bail --no-run --skip-fixtures`.
+Fast agent loop: `check`, which accepts `--dir`, `--base` and `--json` and
+equals `verify --diff --quiet --bail --no-run --skip-fixtures`.
 Merge gate: `verify --strict --base <target-sha>`; CI must run this on every PR
 before merge. Strict mode rejects a missing comparison base and any skipped
 fixtures, diff-only scan, command fact, or external engine.
@@ -325,7 +356,7 @@ top-level, has its own kernel, and then aggregates member results.
 
 ## Skills
 
-Reference skills:
+Install the reference skills with `init --skills`.
 
 - `strangler-extraction`
 - `mirror-exemplar`
@@ -335,7 +366,7 @@ Reference skills:
 
 They are normal Agent Skills and load only when invoked.
 
-## Five Architecture Rules
+## Vertical slice design principles
 
 1. A slice is one business capability.
 2. One public file per slice; internals stay private.

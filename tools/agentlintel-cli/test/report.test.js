@@ -31,6 +31,15 @@ function result(overrides = {}) {
   };
 }
 
+test('report ranks noisy rules and flags weakening authorized inside the diff', () => {
+  const markdown = renderReport(result({
+    authorized_weakenings: 2,
+    rule_violations: [{ rule: 'a', exempted: true }, { rule: 'b', legacy: true }, { rule: 'b', exempted: true }, { rule: 'c' }],
+  }));
+  assert.match(markdown, /## Noisy Rules[\s\S]*- b: 2\n- a: 1\n\n\*\*Owner review:\*\* 2/);
+  assert.doesNotMatch(markdown, /- c:/);
+});
+
 test('report renders deterministic next steps for common gate failures', () => {
   const r = result({
     facts: [{ claim: 'Stack uses X', ok: false, detail: 'missing' }],
@@ -45,6 +54,7 @@ test('report renders deterministic next steps for common gate failures', () => {
   assert.match(markdown, /## Next Steps/);
   assert.match(markdown, /Make stale facts true again/);
   assert.match(markdown, /Fix rule violations in code/);
+  assert.match(markdown, /Owner and Decision.*exact rule, file and expiry/);
   assert.match(markdown, /inside `guard\.json` write zones/);
   assert.match(markdown, /Rule weakening requires a new append-only ADR/);
   assert.match(markdown, /Fact weakening requires a new append-only ADR/);

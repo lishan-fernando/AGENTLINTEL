@@ -1,6 +1,6 @@
 ---
 name: prove-stateful-workflow
-description: Use when a feature changes persisted state, retries, events, or multi-step outcomes and must be proven beyond source-shape checks.
+description: Test retries and state changes.
 ---
 
 # Prove Stateful Workflow
@@ -21,7 +21,7 @@ implementation and make the native executable check the authority.
 5. Add one contradiction test for every pair of outcomes that must never both
    occur. Add idempotency assertions where retries are possible.
 6. Run the held-out tests against the same wiring used in deployment, then run
-   the full native suite and `agentlintel verify`.
+   the full native suite and `npx agentlintel verify`.
 
 ## Evidence Rules
 

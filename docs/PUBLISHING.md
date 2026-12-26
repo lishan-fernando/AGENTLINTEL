@@ -1,132 +1,62 @@
-# Publishing
+# Publishing AgentLintel
 
-Distribution has three surfaces, all driven by one tag push: the npm registry
-(`@agentlintel/cli`, provenance-attested, primary adopter install path), a
-GitHub Release tarball under a stable name (exact-version or registry-free
-fallback), and the GitHub Action at the immutable version tag.
-The release workflow (`.github/workflows/release.yml`) refuses to ship
-anything the gate has not passed.
+## Prepare the release
 
-## What a tag push does
+1. Set the same version in both package manifests and the CLI lockfile. Update
+   the READMEs, Action example, pre-commit hook, this guide and `CHANGELOG.md`.
+   CLI v3 keeps the v2 contract formats. Document any later format changes
+   and their migration in the changelog.
+2. Run the release checks in a checkout with full history.
 
-Push a `v*` tag matching `tools/agentlintel-cli/package.json` and the
-workflow, in order:
-
-1. Installs from the committed lockfile (`npm ci`) and rejects a tag that
-   does not match the package version.
-2. Runs `npm run release:check` for parse checks, the full suite, a strict
-   comparison against the release commit's parent, and
-   `npm pack --dry-run --json` — the gate must be green to release. The
-   protected PR gate has already compared the candidate to its actual target
-   SHA with full history.
-3. Packs the tarball, writes a `sha256` checksum, and attaches both to the
-   GitHub Release under stable names (`agentlintel-cli.tgz`,
-   `agentlintel-cli.tgz.sha256`).
-4. Publishes `@agentlintel/cli` to npm with provenance attestation — if and
-   only if the `NPM_PUBLISH` variable on the `NPM` deployment environment is
-   `"true"`. Publishing is an explicit decision, never an inference from
-   which secrets happen to exist (ADR-013).
-
-Adopters install the current alpha from npm:
-
-```bash
-npm i -D @agentlintel/cli@alpha
-```
-
-Adopters who need an exact artifact or cannot use the registry install the
-GitHub Release tarball:
-
-```bash
-npm i -D https://github.com/lishan-fernando/AGENTLINTEL/releases/latest/download/agentlintel-cli.tgz
-```
-
-## Release checklist (every release)
-
-Versioning: the CLI and the spec version together (SPEC.md states the
-version). Breaking changes to file formats bump the major and require a
-migration note in CHANGELOG.md.
-
-1. Bump the version in `tools/agentlintel-cli/package.json` and
-   `package.json` (root), and update the version pins in `README.md`,
-   `tools/agentlintel-cli/README.md`, and `.pre-commit-hooks.yaml` — the
-   release-surfaces test fails if a pinned snippet lags. During prerelease,
-   keep adopter docs on `@agentlintel/cli@alpha`; promote the unqualified npm
-   install only when `latest` is intentionally current.
-2. Add the CHANGELOG.md entry.
-3. Verify locally what CI verifies:
-
-```bash
+```sh
 cd tools/agentlintel-cli
-npm ci --no-audit --no-fund                   # install from the committed CLI lockfile
-npm run release:check                         # parse, tests, strict gate, package dry-run
+npm ci --no-audit --no-fund
+npm run release:check
 ```
 
-4. Merge through the `ci-ok` gate, then tag:
+This checks syntax, runs tests, compares the release commit to its parent
+under strict verification, and runs `npm pack --dry-run --json`.
+For a local installation before publication, follow the
+[CLI guide](../tools/agentlintel-cli/README.md#install).
 
-```bash
+3. Require the `ci-ok` check on `main`. Merge the reviewed change. Tag the
+   approved commit from the repository root only when ready to release.
+
+```sh
 VERSION="v$(node -p 'require("./tools/agentlintel-cli/package.json").version')"
 git tag "$VERSION"
 git push origin "$VERSION"
 git ls-remote --tags origin "$VERSION"
 ```
 
-Do not move versioned alpha tags after publication. Keep branch protection
-configured in GitHub so the `ci-ok` check from `repository-checks.yml` is
-required on `main`.
+Keep published tags fixed.
 
-## npm one-time setup (account side)
+## Release workflow
 
-The pipeline is ready before the account is. These steps happen on
-npmjs.com and in the GitHub repo settings, in this order:
+A `v*.*.*` tag starts [release.yml](../.github/workflows/release.yml).
+The workflow checks the version, installs locked dependencies and repeats
+the release checks. It attaches `agentlintel-cli.tgz` and
+`agentlintel-cli.tgz.sha256` to the GitHub release. It removes both local
+files before npm repeats the package checks.
 
-1. **Harden the npm account.** Enable two-factor authentication
-   (npmjs.com → account settings → Two-Factor Authentication, authenticator
-   app). A public package published from an account without 2FA is a
-   supply-chain incident waiting for a phish.
-2. **Claim the scope.** Create the free `agentlintel` organization
-   (npmjs.com → avatar menu → Add Organization → *Unlimited public
-   packages*). This owns the `@agentlintel/*` scope that
-   `tools/agentlintel-cli/package.json` already names. If the name is taken,
-   choosing a new scope means updating both `package.json` names, this file,
-   and the READMEs in the same PR.
-3. **Bootstrap the first publish (token path).** npm's trusted publishing
-   is configured per package, so the very first publish authenticates with a
-   token:
-   - Generate a *Granular Access Token* (account settings → Access Tokens):
-     read/write, scoped to the `@agentlintel` scope only, short expiry
-     (30 days — it exists for one release).
-   - GitHub repo → Settings → Environments → `NPM` (deployments restricted
-     to `v*` tags; the release job declares `environment: NPM`): save the
-     token as the `NPM_TOKEN` environment secret, and set the environment
-     variable `NPM_PUBLISH` to `true`.
-   - Push the release tag. The workflow publishes with
-     `npm publish --access public --provenance`.
-4. **Switch to tokenless (trusted publishing).** On npmjs.com →
-   `@agentlintel/cli` → Settings → Trusted Publisher: GitHub Actions,
-   owner `lishan-fernando`, repository `AGENTLINTEL`, workflow
-   `release.yml`, environment `NPM`. Then:
-   - Delete the `NPM_TOKEN` environment secret and revoke the npm token.
-   - In the package's publishing access settings, require two-factor
-     authentication or automation and disallow classic tokens.
-   - From now on the workflow authenticates via GitHub OIDC; there is no
-     long-lived credential to compromise, and provenance is attested on every
-     release.
-5. **Tell adopters.** During prerelease, make
-   `npm i -D @agentlintel/cli@alpha` the primary install path. Promote
-   `npm i -D @agentlintel/cli` only when the npm `latest` tag is intentionally
-   current, usually at a stable release. Keep the GitHub Release tarball as the
-   canonical exact-version and registry-free fallback (mind the README byte
-   budget, ADR-011).
+The `NPM` environment controls registry publication. Restrict deployments to
+release tags. Set `NPM_PUBLISH` to `true` only for an authorized npm release.
+Otherwise the workflow skips the registry.
 
-## GitHub Action
+Use trusted publishing for `@agentlintel/cli` with GitHub Actions, repository
+`lishan-fernando/AGENTLINTEL`, workflow `release.yml` and environment `NPM`.
+Require two-factor authentication on the npm account. If a first publication
+requires a token, use a short-lived, scope-limited `NPM_TOKEN` environment
+secret. Revoke and remove it after that release. The workflow uses OIDC
+when the token is absent. It publishes with provenance and selects the
+prerelease identifier for prereleases or `latest` for stable versions.
 
-Adopters pin the immutable release tag:
-`lishan-fernando/AGENTLINTEL/.github/actions/agentlintel@v2.0.0-alpha.17`.
-The workflow must check out full history; the Action derives the actual event
-base SHA.
+## Check the published artifacts
 
-## Skills
-
-`.agents/skills/*/SKILL.md` follow the Agent Skills spec and can be
-published to skill marketplaces as-is. Keep descriptions under 200 chars;
-they are the only text loaded until invocation.
+- Compare the downloaded tarball to the published checksum. Install it
+  in an empty project and run `npx agentlintel init` and `npx agentlintel verify`.
+- After npm publication, verify the version and provenance. Test the exact
+  install with `npm install -D --save-exact @agentlintel/cli@3.0.0`.
+- With full Git history, test
+  `lishan-fernando/AGENTLINTEL/.github/actions/agentlintel@v3.0.0` on
+  a pull request. Confirm that the Action uses the actual target SHA.

@@ -276,8 +276,12 @@ function inventoryPathProblem(files, relPath, { directory = false, absent = fals
 function factConfigProblem(fact) {
   if (typeof fact.id !== "string" || !validEntryId(fact.id)) return "invalid fact id";
   if (typeof fact.claim !== "string" || !fact.claim.trim()) return "claim must be non-empty";
-  if (Object.keys(fact).some((key) => !["id", "claim", "check"].includes(key)))
+  if (Object.keys(fact).some((key) => !["id", "claim", "check", "applies_to"].includes(key)))
     return "fact contains an unknown key";
+  // Optional globs that tell explain which paths this fact concerns.
+  if (fact.applies_to != null && (!Array.isArray(fact.applies_to) || !fact.applies_to.length ||
+      fact.applies_to.some((glob) => typeof glob !== "string" || !glob)))
+    return "applies_to must be a non-empty string array";
   const check = fact.check;
   if (!check || typeof check !== "object" || Array.isArray(check)) return "check must be an object";
   const fields = {
@@ -1508,6 +1512,28 @@ function checkAdapters(root, { nonRegularPaths = new Map() } = {}) {
   return results;
 }
 
+// Read from the base commit: a diff cannot remove its own reviewer.
+function ownersUncovered(root, ref) {
+  const blob = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"]
+    .map((file) => gitBlob(root, ref, file)).find((entry) => entry.status === "read");
+  const lines = (blob ? blob.content : "").split(/\r?\n/)
+    .map((line) => line.replace(/#.*/, "").trim().split(/\s+/))
+    .filter(([pattern]) => pattern && !/^\^?\[/.test(pattern));
+  return ["rules.yaml", "facts.yaml", "guard.json", "exemplars.yaml", "decisions/ADR-0-x.md"]
+    .map((file) => `${KERNEL_DIR}/${file}`)
+    .filter((file) => {
+      let owners = 0;
+      // The last matching line wins, and a line without owners removes them.
+      for (const [pattern, ...names] of lines) {
+        const bare = pattern.replace(/^\//, "");
+        const glob = pattern.replace(/\/$/, "").includes("/") ? bare : `**/${bare}`;
+        if (matchAny(glob.endsWith("/") ? [`${glob}**`] : [glob, `${glob}/**`], file))
+          owners = names.length;
+      }
+      return !owners;
+    });
+}
+
 function checkViolationBaseline(root, base, rules, currentViolations, { partial = false } = {}) {
   const baselineRules = rules.filter((rule) => rule.enforcement === "no-new");
   const empty = {
@@ -1609,32 +1635,22 @@ function nonRegularFactProblem(nonRegularPaths, value, type) {
   return `check path enters opaque Git mode ${covered.mode} boundary: ${covered.path}`;
 }
 
-function isGovernanceArtifact(file) {
-  if (file === "AGENTS.md" || file === "CLAUDE.md") return true;
-  if (file.startsWith(".agentlintel/reports/")) return false;
-  if (file.startsWith(".agentlintel/") || file.startsWith(".agents/skills/"))
-    return true;
-  return ADAPTERS.some((adapter) => adapter.file === file);
-}
-
 function untrackedGovernanceArtifacts(root, inventory) {
   if (inventory.source !== "git" || !inventory.tracked) return [];
-  // Filesystem scan (not the Git inventory) so ignored governance artifacts
-  // are caught too, but scoped to governance roots instead of the full tree.
-  const candidates = [];
-  for (const dir of [".agentlintel", ".agents/skills"]) {
+  // Runtime output can contain entire worktrees. Only Git-visible runtime
+  // files participate. Walk other policy roots even when Git ignores them.
+  const candidates = inventory.files.filter((file) => file.startsWith(".agentlintel/runtime/"));
+  for (const dir of [KERNEL_DIR, ".agents/skills"]) {
     const absolute = path.join(root, dir);
     if (!safeRepoDirectory(root, absolute)) continue;
-    for (const file of walk(absolute, { skipPrefixes: ["reports"] }))
+    const skipPrefixes = dir === KERNEL_DIR ? ["reports", "runtime"] : [];
+    for (const file of walk(absolute, { skipPrefixes }))
       candidates.push(`${dir}/${file}`);
   }
   const rootFiles = ["AGENTS.md", "CLAUDE.md", ...ADAPTERS.map((adapter) => adapter.file)];
   for (const file of rootFiles)
     if (pathEntryExists(path.join(root, file))) candidates.push(file);
-  return candidates
-    .filter(isGovernanceArtifact)
-    .filter((file) => !inventory.tracked.has(file))
-    .sort();
+  return candidates.filter((file) => !inventory.tracked.has(file)).sort();
 }
 
 function normalizedText(value) {
@@ -2130,16 +2146,15 @@ function validateRuleDecisionRefs(
   return problems;
 }
 
-function validateExternalEvidenceFiles(root, rules) {
+function validateExternalEvidenceFiles(root, rules, tracked, nonRegularPaths) {
   const problems = [];
-  for (const rule of rules || []) {
-    if (rule.engine !== "external") continue;
-    for (const file of rule.evidence || [])
-      if (!safeRegularRepoFile(root, path.join(root, file)))
+  for (const rule of rules)
+    for (const file of rule.evidence)
+      if ((tracked && !tracked.has(file)) || coveringNonRegular(nonRegularPaths, file) ||
+          !safeRegularRepoFile(root, path.join(root, file)))
         problems.push(
-          `RULE-CONFIG [${rule.id}] external evidence '${file}' must be a regular repository file`,
+          `RULE-CONFIG [${rule.id}] external evidence '${file}' must be a regular repository file tracked by Git`,
         );
-  }
   return problems;
 }
 
@@ -2531,14 +2546,18 @@ function verify(root, options = {}) {
   // --bail. Build one inventory so every mode sees the same evidence.
   const inventory = repositoryInventory(root);
   const untrackedGovernance = untrackedGovernanceArtifacts(root, inventory);
+  const ruleSet = kernel.rules ? preparedRuleSet(kernel.rules) : null;
+  const evidenceErrors = validateExternalEvidenceFiles(
+    root, ruleSet?.externalRules || [], inventory.tracked, nonRegularPaths,
+  );
+  if (ruleSet) ruleSet.configErrors.push(...evidenceErrors);
   const hasDynamicChecks = Boolean(
     kernel.facts && Array.isArray(kernel.facts.facts) &&
       kernel.facts.facts.some((fact) => fact && fact.check && fact.check.type === "command") ||
-    !diffMode && kernel.rules && Array.isArray(kernel.rules.rules) &&
-      kernel.rules.rules.some((rule) => rule && rule.engine === "external"),
+    !diffMode && ruleSet?.externalRules.length,
   );
   const runRequested = options.run !== false && !inventory.error &&
-    untrackedGovernance.length === 0;
+    untrackedGovernance.length === 0 && evidenceErrors.length === 0;
   const dynamicStateBefore = runRequested && hasDynamicChecks && inventory.source === "git"
     ? gitStateFingerprint(root) : null;
   const dynamicUnavailable = runRequested && hasDynamicChecks &&
@@ -2590,15 +2609,12 @@ function verify(root, options = {}) {
     }
   }
 
-  const ruleSet = kernel.rules ? preparedRuleSet(kernel.rules) : null;
   if (ruleSet)
     ruleSet.configErrors.push(...validateRuleDecisionRefs(
       root,
       ruleSet.all,
       { nonRegularPaths },
     ));
-  if (ruleSet)
-    ruleSet.configErrors.push(...validateExternalEvidenceFiles(root, ruleSet.all));
   const ruleIndex = ruleSet
     ? new Map(ruleSet.all.map((rule) => [rule.id, rule]))
     : new Map();
@@ -2760,10 +2776,13 @@ function verify(root, options = {}) {
 
   if (baseResolution.error) errors.push(`BASE ${baseResolution.error}`);
   if (inventory.error) errors.push(inventory.error);
-  for (const file of untrackedGovernance)
+  result.untracked_governance = untrackedGovernance;
+  if (untrackedGovernance.length) {
+    const more = untrackedGovernance.length - 3;
     warnings.push(
-      `GOVERNANCE-UNTRACKED [${file}] verification inputs must be committed to participate in diffs and ratchets`,
+      `GOVERNANCE-UNTRACKED [${untrackedGovernance.slice(0, 3).join(", ")}${more > 0 ? `, +${more} more` : ""}] verification inputs must be committed to participate in diffs and ratchets`,
     );
+  }
   if (!base && inventory.source === "git")
     warnings.push("RATCHET-BASE no comparison base was provided; committed contract changes were not compared");
   if (diffMode)
@@ -2896,6 +2915,15 @@ function verify(root, options = {}) {
         `RATCHET [guard.json] ${finding}; add an exact Authorizes-Weakening record to a new ADR in the same diff`,
       );
 
+  // An agent can write its own authorization, so a human still has to see it.
+  result.authorized_weakenings = [result.ratchet, result.fact_ratchet, result.exemplar_ratchet, result.guard_ratchet]
+    .reduce((total, entry) => total + (entry.unauthorized ? entry.findings.length - entry.unauthorized.length : 0), 0);
+  if (options.owners) {
+    result.owners_uncovered = ownersUncovered(root, base || "HEAD");
+    if (result.owners_uncovered.length)
+      errors.push(`OWNERS [${result.owners_uncovered.join(", ")}] has no code owner on the base branch; a diff could approve its own contract change`);
+  }
+
   for (const exemplar of result.exemplars)
     if (!exemplar.ok)
       errors.push(`EXEMPLAR [${exemplar.id}] ${exemplar.path} ${exemplar.detail}`);
@@ -2936,6 +2964,8 @@ module.exports = {
   verifyFacts,
   runRulesOnFiles,
   ruleApplies,
+  ruleScansFile,
+  isSkippedPrefix,
   preparedRuleSet,
   runExternalRules,
   applySuppression,

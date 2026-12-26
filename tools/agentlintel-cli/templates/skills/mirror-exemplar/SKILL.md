@@ -1,28 +1,13 @@
 ---
 name: mirror-exemplar
-description: Use before writing a new slice, handler, contract, or test so structure is copied from a registered exemplar.
+description: Follow a local code example.
 ---
 
-# Mirror Exemplar
+# Follow a local example
 
-Working code is the convention. Read `.agentlintel/exemplars.yaml`, choose the
-entry whose shape matches the task, read it, and copy its structure.
+Run `npx agentlintel explain --path <new-file> --compact`. Prefer the registered
+example for the same responsibility. Compare public interfaces, error handling,
+validation and tests. If the registry has no match, inspect nearby code and its tests.
+A suggestion carries no approval. Ask only if a material conflict remains.
 
-## Workflow
-
-1. Match on business/file shape, not names alone.
-2. If no exemplar fits, stop and ask for one.
-3. Mirror file layout, public/private boundary, naming, validation placement,
-   `Result` usage, error-code cataloging, and test style.
-4. Search before adding a new error code.
-5. Run `agentlintel verify`.
-
-## Deviation
-
-If the exemplar cannot fit, report the mismatch and propose either a new
-exemplar or an ADR-backed deviation. Do not silently invent a third pattern.
-
-## Completion
-
-State exemplar path, files changed, new error codes or `none`, verify output,
-and deviations or `none`.
+Implement the requested behavior. Run the affected tests and `npx agentlintel verify`.

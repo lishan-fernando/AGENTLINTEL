@@ -1,12 +1,12 @@
 ---
 name: strangler-extraction
-description: Use when extracting a business capability from a monolith into a slice or service.
+description: Extract a monolith capability.
 ---
 
 # Strangler Extraction
 
 Read `.agentlintel/facts.yaml`, pick the matching exemplar, and keep
-`agentlintel verify` green after each writing phase. Do not add exemptions to
+`npx agentlintel verify` green after each writing phase. Do not add exemptions to
 make progress; exemptions need Reason, Approver, Expires, Owner, Decision, and
 matching ADR authorization.
 
